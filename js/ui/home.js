@@ -2,11 +2,24 @@
 import { fmtMoney, monthName, monthNameGen } from '../format.js';
 import { esc, ICON, plural, dm, pct, statusCls, isPlan, ringHtml, SRC_SHORT } from './util.js';
 import { backupNow } from './backup.js';
+import { getStatus } from '../sync.js';
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
+const CLOUD_FRESH_MS = 3 * 24 * 3600 * 1000;
+
+// Chmura połączona i ostatnia udana synchronizacja młodsza niż 3 dni: baner "zrób kopię" niepotrzebny.
+export function cloudFresh() {
+  try {
+    const st = getStatus();
+    if (!st || !st.configured || !st.lastOkAt) return false;
+    const t = Date.parse(st.lastOkAt);
+    return !isNaN(t) && Date.now() - t < CLOUD_FRESH_MS;
+  } catch (err) { return false; }
+}
 
 function needsBackup(data) {
   if (!data.entries || data.entries.length === 0) return false;
+  if (cloudFresh()) return false;
   const last = data.settings && data.settings.lastBackupAt;
   if (!last) return true;
   const t = Date.parse(last);

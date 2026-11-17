@@ -90,9 +90,7 @@ export function renderSheet(ctx) {
   const msb = ctx.ms.baskets.find((b) => b.id === f.basket);
   let h = '<div class="grab"></div><div class="sh-top"><button type="button" data-act="sheet-close">Anuluj</button>' +
     '<h2>' + (f.id ? 'Edytuj wpis' : 'Nowy wydatek') + '</h2>' +
-    (f.id ? '<button type="button" class="dl" data-act="sheet-delete">Usuń</button>'
-      : '<label class="scan' + (f.scanning ? ' busy' : '') + '">' + ICON.cam + (f.scanning ? 'Czytam…' : 'Paragon') +
-        (f.scanning ? '' : '<input type="file" accept="image/*" data-change="sheet-receipt" aria-label="Zdjęcie paragonu lub zrzut ekranu">') + '</label>') + '</div>';
+    (f.id ? '<button type="button" class="dl" data-act="sheet-delete">Usuń</button>' : '<span class="ph"></span>') + '</div>';
   h += '<div class="amt num' + (f.amt === '' ? ' zero' : '') + (f.refund ? ' refund' : '') + (f.scanning ? ' scanning' : '') + '" id="amt">' +
     (f.scanning ? 'czytam paragon…' : amtText(f) + '<small>zł</small>') + '</div>';
   h += '<div class="bgrid">' + baskets.map((b) =>
@@ -126,6 +124,11 @@ export function renderSheet(ctx) {
     '<button type="button" class="key num" data-act="sheet-key" data-k="' + k + '"' + (k === 'back' ? ' aria-label="Usuń cyfrę"' : '') + '>' + (k === 'back' ? ICON.bs : k) + '</button>'
   ).join('') + '</div>';
   h += '<button type="button" class="primary" id="save" data-act="sheet-save"' + (canSave(ctx, f) ? '' : ' disabled') + '>' + saveLabel(ctx, f) + '</button>';
+  // Paragon na samym dole, w zasięgu kciuka (nowy wpis; przy edycji nie ma sensu)
+  if (!f.id) {
+    h += '<label class="scan scanbar' + (f.scanning ? ' busy' : '') + '">' + ICON.cam + (f.scanning ? 'Czytam…' : 'Paragon / zrzut') +
+      (f.scanning ? '' : '<input type="file" accept="image/*" data-change="sheet-receipt" aria-label="Zdjęcie paragonu lub zrzut ekranu">') + '</label>';
+  }
   $('sheet').innerHTML = h;
 }
 

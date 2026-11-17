@@ -8,8 +8,115 @@ import { getAi, setAi, clearAi, maskKey, checkKey, PREFERRED } from './receipt.j
 import { getLog, clearUsage, summarize, fmtUsd, fmtPln, USD_PLN } from '../usage.js';
 import { monthOf } from '../format.js';
 import { renderPlanSections } from './plans.js';
+import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
+import { cloudFresh } from './home.js';
 
 export const APP_VERSION = 'F2 · 2026-11';
+
+// ---- Chmura (synchronizacja) ----
+
+// ISO -> 'dziś 14:32' / 'wczoraj 14:32' / '12.11 14:32' (czas lokalny)
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = (x) => String(x).padStart(2, '0');
+  const hm = p(d.getHours()) + ':' + p(d.getMinutes());
+  const day = (x) => x.getFullYear() * 10000 + x.getMonth() * 100 + x.getDate();
+  const now = new Date();
+  if (day(d) === day(now)) return 'dziś ' + hm;
+  if (day(d) === day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return 'wczoraj ' + hm;
+  return d.getDate() + '.' + p(d.getMonth() + 1) + ' ' + hm;
+}
+
+// Komunikat błędu chmury po ludzku (wspólny dla Ustawień i powitania).
+export function syncErrText(kind) {
+  if (kind === 'auth') return 'Złe hasło.';
+  if (kind === 'network') return 'Brak sieci. Spróbuj ponownie za chwilę.';
+  return 'Chmura nie odpowiada. Spróbuj później.';
+}
+
+// Linia statusu karty: tekst, klasa koloru, podpowiedź pod nazwą.
+function syncInfo(st) {
+  const when = st.lastOkAt ? fmtWhen(st.lastOkAt) : '';
+  if (st.running) return { text: 'Synchronizuję…', cls: '', hint: '' };
+  if (st.lastError || st.errorKind) {
+    const k = st.errorKind;
+    return {
+      text: k === 'auth' ? 'Złe hasło' : k === 'network' ? 'Brak sieci, spróbuję później' : 'Chmura nie odpowiada',
+      cls: 'warnc',
+      hint: k === 'auth' ? 'Rozłącz i wpisz hasło jeszcze raz' : (when ? 'Ostatnio udało się ' + when : ''),
+    };
+  }
+  if (when) return { text: 'Zsynchronizowano ' + when, cls: 'good', hint: '' };
+  return { text: 'Jeszcze nie synchronizowano', cls: '', hint: '' };
+}
+
+function renderCloud(ctx) {
+  const ui = ctx.ui;
+  const st = getStatus();
+  let h = '<div class="sec">Chmura</div><div class="card list">';
+  if (!st.configured) {
+    h += '<div class="sbtn"><div class="sub" style="margin-top:0">Dane zapisują się też w chmurze i wracają na każde urządzenie po wpisaniu hasła.</div>' +
+      '<input type="password" class="cloudpw" id="syncSecret" data-input="sync-secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hasło do chmury" aria-label="Hasło do chmury" value="' + esc(ui.syncSecret || '') + '">' +
+      '<button type="button" class="btn pri block" data-act="sync-connect"' + (ui.syncBusy ? ' disabled' : '') + '>' + (ui.syncBusy ? 'Łączę…' : 'Połącz z chmurą') + '</button>';
+    if (ui.syncMsg) h += '<div class="res ' + (ui.syncMsg.ok ? 'okr' : 'err') + '" role="status">' + esc(ui.syncMsg.text) + '</div>';
+    h += '</div>';
+  } else {
+    const info = syncInfo(st);
+    h += '<div class="srow"><span class="nm">Status<small id="syncHint">' + esc(info.hint) + '</small></span>' +
+      '<span class="val ' + info.cls + '" id="syncStat" role="status" aria-live="polite">' + esc(info.text) + '</span></div>';
+    h += '<div class="sbtn"><button type="button" class="btn pri block" id="syncNow" data-act="sync-now"' + (st.running ? ' disabled' : '') + '>' +
+      (st.running ? 'Synchronizuję…' : 'Synchronizuj teraz') + '</button>';
+    if (ui.syncConfirm) {
+      h += '<div class="sub">Rozłączyć z chmurą? Dane na telefonie zostają, tylko przestaną się synchronizować.</div>' +
+        '<button type="button" class="btn del block" data-act="sync-disconnect-yes" style="margin-top:8px">Rozłącz</button>' +
+        '<button type="button" class="btn sec2 block" data-act="sync-disconnect-no">Anuluj</button>';
+    } else {
+      h += '<button type="button" class="btn sec2 block" data-act="sync-disconnect">Rozłącz</button>';
+    }
+    h += '</div>';
+    h += '<div class="sbtn"><div class="sub" style="margin-top:0">Kopia do Plików zostaje jako zapas.</div></div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+// Odświeża tylko element statusu (bez przerysowania Ustawień: nie gubi wpisywanego tekstu ani przewijania).
+function updateSyncCard() {
+  const stat = document.getElementById('syncStat');
+  if (!stat) return;
+  const st = getStatus();
+  if (!st.configured) return;
+  const info = syncInfo(st);
+  stat.textContent = info.text;
+  stat.className = 'val ' + info.cls;
+  const hint = document.getElementById('syncHint');
+  if (hint) hint.textContent = info.hint;
+  const btn = document.getElementById('syncNow');
+  if (btn) {
+    btn.disabled = !!st.running;
+    btn.textContent = st.running ? 'Synchronizuję…' : 'Synchronizuj teraz';
+  }
+}
+
+let syncBound = false;
+let lastFresh = null;
+// Wywołaj raz (app.js, przed initSync). Podpina odświeżanie karty oraz banera kopii na ekranie głównym.
+export function bindSyncUi(ctx) {
+  if (syncBound) return;
+  syncBound = true;
+  lastFresh = cloudFresh();
+  onStatus(() => {
+    try {
+      updateSyncCard();
+      const f = cloudFresh();
+      if (f !== lastFresh) {
+        lastFresh = f;
+        if (ctx.data) ctx.render({ keepSettings: true });
+      }
+    } catch (err) { console.warn(err); }
+  });
+}
 
 function inputVal(g) { return g == null ? '' : fmtMoney(g, { noUnit: true }); }
 
@@ -55,6 +162,8 @@ export function renderSettings(ctx) {
   h += '<div class="sec">Cel Wakacje</div><div class="card list">' +
     '<div class="srow"><span class="nm">Saldo<small>stan celu w dniu poniżej</small></span><span class="inp"><input type="text" inputmode="decimal" autocomplete="off" class="num" data-change="wak-balance" value="' + inputVal(s.wakacjeBalance) + '" placeholder="0,00" aria-label="Saldo Wakacje">zł</span></div>' +
     '<div class="srow"><span class="nm">Na dzień<small>wpisy Wyjazdów po tej dacie obniżają saldo</small></span><span class="inp"><input type="date" data-change="wak-date" value="' + esc(s.wakacjeAsOf || '') + '" aria-label="Data salda"></span></div></div>';
+
+  h += renderCloud(ctx);
 
   h += '<div class="sec">Kopia zapasowa</div><div class="card list">';
   h += '<div class="sbtn"><button type="button" class="btn pri block" data-act="backup-now">' + ICON.save + 'Zapisz kopię</button>' +
@@ -160,6 +269,54 @@ export const actions = {
     ctx.render();
     showToast('Licznik kosztów wyzerowany');
   },
+  async 'sync-connect'(el, ctx) {
+    const ui = ctx.ui;
+    if (ui.syncBusy) return;
+    const box = document.getElementById('syncSecret');
+    const secret = String(box ? box.value : (ui.syncSecret || '')).trim();
+    ui.syncSecret = secret;
+    if (!secret) {
+      ui.syncMsg = { ok: false, text: 'Wpisz hasło do chmury.' };
+      ctx.render();
+      return;
+    }
+    ui.syncBusy = true;
+    ui.syncMsg = null;
+    ctx.render();
+    let r;
+    try { r = await connect(ctx, secret); } catch (err) { console.warn(err); r = { ok: false, kind: 'server' }; }
+    ui.syncBusy = false;
+    if (isConfigured()) {
+      // sekret zapisany (próbny pull przeszedł); jeśli pierwszy sync się nie udał, błąd widać w linii statusu
+      ui.syncSecret = '';
+      ui.syncMsg = null;
+      ctx.render();
+      showToast(r && r.ok ? 'Połączono z chmurą' : 'Połączono, ale synchronizacja się nie udała');
+    } else {
+      ui.syncMsg = { ok: false, text: syncErrText(r && r.kind) };
+      ctx.render();
+    }
+  },
+  async 'sync-now'(el, ctx) {
+    const r = await syncNow(ctx);
+    if (r && r.ok) showToast('Zsynchronizowano');
+  },
+  'sync-disconnect'(el, ctx) {
+    ctx.ui.syncConfirm = true;
+    ctx.render();
+  },
+  'sync-disconnect-no'(el, ctx) {
+    ctx.ui.syncConfirm = false;
+    ctx.render();
+  },
+  'sync-disconnect-yes'(el, ctx) {
+    disconnect();
+    ctx.ui.syncConfirm = false;
+    ctx.ui.syncMsg = null;
+    ctx.ui.syncSecret = '';
+    ctx.render();
+    showToast('Rozłączono. Dane na telefonie zostają.');
+  },
   async 'backup-now'(el, ctx) { await backupNow(ctx); },
   async csv(el, ctx) { await csvNow(ctx); },
   async 'import-paste'(el, ctx) {
@@ -240,4 +397,5 @@ export const changes = {
 
 export const inputs = {
   paste(el, ctx) { ctx.ui.pasteText = el.value; },
+  'sync-secret'(el, ctx) { ctx.ui.syncSecret = el.value; },
 };

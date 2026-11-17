@@ -1,7 +1,8 @@
 // db.js: IndexedDB (baza "koszyki" v1), kopia zapasowa, import, eksport CSV, udostępnianie plików.
 // Kwoty w groszach (int), daty 'YYYY-MM-DD', znaczniki czasu ISO. Szczegóły: CONTRACT.md.
 
-const DB_NAME = 'koszyki';
+const DEFAULT_DB_NAME = 'koszyki';
+let DB_NAME = DEFAULT_DB_NAME; // zmieniany tylko hakiem testowym __useDbName
 const DB_VERSION = 1;
 const STORE_NAMES = ['baskets', 'entries', 'schedules', 'occStates', 'settings'];
 
@@ -58,7 +59,8 @@ let dbPromise = null;
 
 export function openDb() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  let thisPromise = null;
+  dbPromise = thisPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('Ta przeglądarka nie obsługuje lokalnej bazy danych (IndexedDB).'));
       return;
@@ -91,30 +93,84 @@ export function openDb() {
     request.onsuccess = () => {
       const db = request.result;
       // Inna karta podniosła wersję bazy albo przeglądarka zamyka połączenie: zwolnij cache.
+      // (tylko jeśli to wciąż nasze połączenie: hak testowy mógł już przełączyć bazę)
       db.onversionchange = () => {
         db.close();
-        dbPromise = null;
+        if (dbPromise === thisPromise) dbPromise = null;
       };
       db.onclose = () => {
-        dbPromise = null;
+        if (dbPromise === thisPromise) dbPromise = null;
       };
       resolve(db);
     };
     request.onerror = () => reject(request.error || new Error('Nie udało się otworzyć bazy danych.'));
     request.onblocked = () => reject(new Error('Baza danych jest zablokowana przez inną kartę aplikacji. Zamknij ją i spróbuj ponownie.'));
   });
-  dbPromise.catch(() => {
-    dbPromise = null;
+  thisPromise.catch(() => {
+    if (dbPromise === thisPromise) dbPromise = null;
   });
-  return dbPromise;
+  return thisPromise;
+}
+
+/** Hak testowy: przełącza nazwę bazy i zeruje cache połączenia (null = z powrotem 'koszyki'). */
+export function __useDbName(name) {
+  const old = dbPromise;
+  dbPromise = null;
+  DB_NAME = name || DEFAULT_DB_NAME;
+  if (old) old.then((db) => db.close()).catch(() => {});
+}
+
+/** Hak testowy: usuwa tymczasową bazę. Bazy 'koszyki' nie rusza nigdy. */
+export async function __deleteDb(name) {
+  if (typeof name !== 'string' || !name || name === DEFAULT_DB_NAME) {
+    throw new Error('__deleteDb: odmowa usunięcia bazy produkcyjnej.');
+  }
+  if (name === DB_NAME) {
+    const old = dbPromise;
+    dbPromise = null;
+    DB_NAME = DEFAULT_DB_NAME;
+    if (old) await old.then((db) => db.close()).catch(() => {});
+  }
+  await new Promise((resolve) => {
+    const r = indexedDB.deleteDatabase(name);
+    r.onsuccess = () => resolve();
+    r.onerror = () => resolve();
+    r.onblocked = () => resolve();
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Pomocniki ogólne
 // ---------------------------------------------------------------------------
 
+// Rosnące co najmniej o 1 ms: dwa zapisy tego samego rekordu w jednej milisekundzie
+// dostają różne updatedAt, więc reguła „nowszy wygrywa” (też w synchronizacji) jest jednoznaczna.
+let lastNowMs = 0;
 function nowIso() {
-  return new Date().toISOString();
+  let t = Date.now();
+  if (t <= lastNowMs) t = lastNowMs + 1;
+  lastNowMs = t;
+  return new Date(t).toISOString();
+}
+
+// Synchronizacja: klucze ustawień tylko lokalne (nie wychodzą do chmury, nie odpalają nasłuchu).
+function isLocalSettingKey(key) {
+  return key === 'lastBackupAt' || key === 'lastSource' || (typeof key === 'string' && key.startsWith('sync.'));
+}
+
+let changeListener = null;
+
+/** Nasłuch zmian lokalnych danych (wywoływany bez argumentów po zakończeniu transakcji). null = wyłącz. */
+export function setChangeListener(fn) {
+  changeListener = typeof fn === 'function' ? fn : null;
+}
+
+function notifyChange() {
+  const fn = changeListener;
+  if (!fn) return;
+  try {
+    fn();
+  } catch { /* nasłuch nie może zepsuć zapisu */ }
 }
 
 function pad2(n) {
@@ -160,7 +216,8 @@ async function readEverything() {
 
 function settingsToObject(rows) {
   const out = {};
-  for (const row of rows) out[row.key] = row.value;
+  // metadane synchronizacji (sync.*) nie wychodzą poza db.js: ani do appki, ani do kopii
+  for (const row of rows) if (!row.key.startsWith('sync.')) out[row.key] = row.value;
   return out;
 }
 
@@ -233,6 +290,7 @@ export async function saveEntry(partial) {
 
   entries.put(merged);
   await done;
+  notifyChange();
   return merged;
 }
 
@@ -247,6 +305,7 @@ async function setDeleted(id, deleted) {
   const updated = { ...existing, deleted, updatedAt: nowIso() };
   store.put(updated);
   await done;
+  notifyChange();
   return updated;
 }
 
@@ -283,6 +342,7 @@ export async function saveBasket(b) {
   if (record.weekendLimit === undefined || record.weekendLimit === null) delete record.weekendLimit;
   store.put(record);
   await done;
+  notifyChange();
   return record;
 }
 
@@ -300,31 +360,153 @@ export async function saveSchedule(s) {
   const done = txDone(tx);
   tx.objectStore('schedules').put(record);
   await done;
+  notifyChange();
   return record;
 }
 
+/**
+ * state 'skipped' = pominięte; null/undefined = „odpomnij”. Nie kasujemy rekordu, tylko zapisujemy
+ * nagrobek { state: 'cleared' }, żeby usunięcie dało się zsynchronizować (calc.js liczy tylko 'skipped').
+ */
 export async function setOccState(occId, state) {
   if (typeof occId !== 'string' || !occId) throw new Error('Brak identyfikatora wystąpienia płatności.');
+  const cleared = state === null || state === undefined;
+  if (!cleared && state !== 'skipped') throw new Error('Nieznany stan wystąpienia płatności.');
   const db = await openDb();
   const tx = db.transaction('occStates', 'readwrite');
   const done = txDone(tx);
-  const store = tx.objectStore('occStates');
-  if (state === null || state === undefined) {
-    store.delete(occId);
-  } else {
-    if (state !== 'skipped') throw new Error('Nieznany stan wystąpienia płatności.');
-    store.put({ occId, state, updatedAt: nowIso() });
-  }
+  tx.objectStore('occStates').put({ occId, state: cleared ? 'cleared' : 'skipped', updatedAt: nowIso() });
   await done;
+  notifyChange();
 }
 
 export async function setSetting(key, value) {
   if (typeof key !== 'string' || !key) throw new Error('Brak klucza ustawienia.');
+  const local = isLocalSettingKey(key);
   const db = await openDb();
   const tx = db.transaction('settings', 'readwrite');
   const done = txDone(tx);
-  tx.objectStore('settings').put({ key, value });
+  tx.objectStore('settings').put({ key, value, updatedAt: nowIso() });
   await done;
+  if (!local) notifyChange();
+}
+
+// ---------------------------------------------------------------------------
+// Synchronizacja z chmurą: metadane, zbieranie zmian, przyjmowanie rekordów z chmury
+// ---------------------------------------------------------------------------
+
+const KIND_STORE = {
+  basket: { store: 'baskets', key: 'id' },
+  entry: { store: 'entries', key: 'id' },
+  schedule: { store: 'schedules', key: 'id' },
+  occ: { store: 'occStates', key: 'occId' },
+  setting: { store: 'settings', key: 'key' },
+};
+
+/** Metadane synchronizacji (cursor, watermark, lastOkAt): magazyn settings, klucz 'sync.<name>', bez updatedAt i bez nasłuchu. */
+export async function getMeta(name) {
+  const db = await openDb();
+  const tx = db.transaction('settings', 'readonly');
+  const row = await req(tx.objectStore('settings').get('sync.' + name));
+  return row && row.value !== undefined ? row.value : null;
+}
+
+/** value null/undefined usuwa metadaną. */
+export async function setMeta(name, value) {
+  const db = await openDb();
+  const tx = db.transaction('settings', 'readwrite');
+  const done = txDone(tx);
+  const store = tx.objectStore('settings');
+  if (value === null || value === undefined) store.delete('sync.' + name);
+  else store.put({ key: 'sync.' + name, value });
+  await done;
+}
+
+function validTimeOrEpoch(iso) {
+  return typeof iso === 'string' && !Number.isNaN(Date.parse(iso)) ? iso : EPOCH_ISO;
+}
+
+/**
+ * Rekordy zmienione od sinceIso (>=, bo paczki mogą przeciąć rekordy o równym updatedAt).
+ * sinceIso null/undefined = wszystko. → { recs: [{k,id,u,d}] rosnąco po u, maxU }
+ */
+export async function collectChanges(sinceIso) {
+  const { baskets, entries, schedules, occStates, settingRows } = await readEverything();
+  const all = [];
+  const add = (k, id, rec) => all.push({ k, id, u: validTimeOrEpoch(rec.updatedAt), d: rec });
+  for (const r of baskets) add('basket', r.id, r);
+  for (const r of entries) add('entry', r.id, r);
+  for (const r of schedules) add('schedule', r.id, r);
+  for (const r of occStates) add('occ', r.occId, r);
+  for (const r of settingRows) {
+    if (isLocalSettingKey(r.key)) continue;
+    const u = validTimeOrEpoch(r.updatedAt);
+    all.push({ k: 'setting', id: r.key, u, d: { key: r.key, value: r.value, updatedAt: u } });
+  }
+  const sinceT = sinceIso === null || sinceIso === undefined ? null : timeOf(sinceIso);
+  const recs = (sinceT === null ? all : all.filter((x) => timeOf(x.u) >= sinceT))
+    .sort((a, b) => (timeOf(a.u) - timeOf(b.u)) || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { recs, maxU: recs.length ? recs[recs.length - 1].u : null };
+}
+
+/** Walidacja koperty z chmury bez rzucania. Zwraca true, gdy rekord da się bezpiecznie zapisać. */
+function validRemote(env) {
+  if (!isPlainObject(env) || typeof env.k !== 'string' || !Object.hasOwn(KIND_STORE, env.k)) return false;
+  const d = env.d;
+  if (!isPlainObject(d)) return false;
+  const keyName = KIND_STORE[env.k].key;
+  if (typeof d[keyName] !== 'string' || !d[keyName]) return false;
+  if (env.id !== d[keyName]) return false;
+  if (env.k === 'entry') {
+    try { validateEntryShape(d); } catch { return false; }
+  } else if (env.k === 'schedule') {
+    if (!Number.isInteger(d.amount) || d.amount <= 0 || !isPlainObject(d.rule)) return false;
+  } else if (env.k === 'occ') {
+    if (d.state !== 'skipped' && d.state !== 'cleared') return false;
+  } else if (env.k === 'setting') {
+    if (!('value' in d)) return false;
+  }
+  return true;
+}
+
+/**
+ * Przyjmuje rekordy z chmury: nowszy updatedAt wygrywa (równy/starszy pomijany), brakujące dodaje.
+ * Zapisuje rekord bez zmiany jego updatedAt. Nie odpala nasłuchu. → { applied, skipped, invalid }
+ */
+export async function applyRemote(recs) {
+  const out = { applied: 0, skipped: 0, invalid: 0 };
+  if (!Array.isArray(recs) || recs.length === 0) return out;
+  const db = await openDb();
+  const tx = db.transaction(STORE_NAMES, 'readwrite');
+  const done = txDone(tx);
+  done.catch(() => {});
+  try {
+    for (const env of recs) {
+      if (!validRemote(env)) {
+        out.invalid += 1;
+        continue;
+      }
+      const { store: storeName, key: keyName } = KIND_STORE[env.k];
+      const d = env.d;
+      if (env.k === 'setting' && isLocalSettingKey(d.key)) {
+        out.skipped += 1;
+        continue;
+      }
+      const store = tx.objectStore(storeName);
+      const cur = await req(store.get(d[keyName]));
+      if (!cur || timeOf(d.updatedAt) > timeOf(cur.updatedAt)) {
+        store.put(d);
+        out.applied += 1;
+      } else {
+        out.skipped += 1;
+      }
+    }
+  } catch (err) {
+    try { tx.abort(); } catch { /* transakcja mogła już się zakończyć */ }
+    throw err;
+  }
+  await done;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -424,15 +606,25 @@ export async function importBackup(text) {
     }
     const settingsStore = tx.objectStore('settings');
     for (const [key, value] of Object.entries(incomingSettings)) {
-      if (key === 'lastBackupAt') continue;
-      settingsStore.put({ key, value });
+      // lastBackupAt i metadane synchronizacji (kursor z cudzej kopii mógłby ominąć rekordy) nie wchodzą z pliku
+      if (key === 'lastBackupAt' || key.startsWith('sync.')) continue;
+      if (isLocalSettingKey(key)) {
+        settingsStore.put({ key, value });
+      } else {
+        // ustawienie z pliku nadpisuje lokalne, ale dla synchronizacji jest "z epoki": stara kopia
+        // nie wygra z nowszą wartością z chmury (np. saldo Wakacje) i nie wypchnie się jako najnowsza
+        settingsStore.put({ key, value, updatedAt: EPOCH_ISO });
+      }
     }
+    // Zaimportowane rekordy zachowują stare updatedAt, więc bez zdjęcia znaku wodnego nigdy nie poszłyby w górę.
+    if (counts.added + counts.updated > 0) settingsStore.delete('sync.watermark');
   } catch (err) {
     try { tx.abort(); } catch { /* transakcja mogła już się zakończyć */ }
     throw err;
   }
 
   await done;
+  if (counts.added + counts.updated > 0) notifyChange();
   return counts;
 }
 

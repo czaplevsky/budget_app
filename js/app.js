@@ -12,6 +12,7 @@ import * as month from './ui/month.js';
 import * as settings from './ui/settings.js';
 import * as welcome from './ui/welcome.js';
 import * as plans from './ui/plans.js';
+import { initSync } from './sync.js';
 
 const ui = {
   tab: 'home',        // home | hist | month | set
@@ -26,6 +27,14 @@ const ui = {
   welcomePaste: false,
   welcomeText: '',
   persisted: null,
+  syncSecret: '',     // hasło wpisywane w Ustawieniach (tylko w pamięci)
+  syncBusy: false,    // trwa łączenie z chmurą
+  syncMsg: null,      // błąd łączenia w Ustawieniach
+  syncConfirm: false, // pytanie "Rozłączyć?"
+  welcomeCloud: false,
+  welcomeSecret: '',
+  welcomeBusy: false,
+  welcomeCloudMsg: null,
 };
 
 const ctx = {
@@ -174,6 +183,14 @@ async function boot() {
     console.error(err);
     $('v-home').innerHTML = '<div class="fatal"><b>Nie można otworzyć bazy danych</b><br>' +
       'Koszyki zapisują dane w tej przeglądarce (IndexedDB). Sprawdź, czy nie jest włączony tryb prywatny, i odśwież stronę.</div>';
+    return;
+  }
+  // chmura startuje dopiero po udanym pierwszym reload(); jej błąd nigdy nie psuje appki
+  try {
+    settings.bindSyncUi(ctx);
+    await initSync(ctx);
+  } catch (err) {
+    console.warn('sync:', err);
   }
 }
 
