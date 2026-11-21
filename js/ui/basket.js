@@ -94,6 +94,12 @@ export function renderDetail(ctx) {
   if (es.length) h += '<div class="card list">' + es.map((e) => entryRow(e, b.name, false)).join('') + '</div>';
   else h += '<div class="card empty">Brak wpisów w tym koszyku.<br>Dodaj pierwszy przyciskiem +.</div>';
 
+  const rb = b.reimbEntries || [];
+  if (rb.length) {
+    h += '<div class="sec">Do zwrotu (poza limitem)</div><div class="card list">' + rb.map((e) => entryRow(e, b.name, false)).join('') + '</div>';
+    h += '<div class="note-s">Te wydatki schodzą z konta, ale nie liczą się do limitu koszyka.</div>';
+  }
+
   const occs = b.occurrences || [];
   if (isPlan(b) || occs.length) {
     const open = occs.filter((o) => o.state === 'due' || o.state === 'pending');

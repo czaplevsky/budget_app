@@ -64,6 +64,20 @@ export function parseAmount(str) {
   return Number.isSafeInteger(g) ? g : null;
 }
 
+// jak parseAmount, ale z opcjonalnym minusem na poczatku ('-', U+2212, U+2013): '-123,45' -> -12345; blad -> null
+export function parseSignedAmount(str) {
+  if (typeof str !== 'string') return null;
+  const s = str.trim();
+  if (s === '') return null;
+  const c = s.charAt(0);
+  if (c === '-' || c === '−' || c === '–') {
+    const g = parseAmount(s.slice(1));
+    if (g === null) return null;
+    return g === 0 ? 0 : -g;
+  }
+  return parseAmount(s);
+}
+
 // stan klawiatury ('24,9') -> grosze; '' -> 0
 export function amountInputToGrosze(digitsState) {
   const g = parseAmount(String(digitsState || '').replace(/^,/, '0,'));
@@ -99,6 +113,13 @@ export function dayOfWeek(ymd) { // 0 = niedziela
 export function addDays(ymd, n) {
   const [y, m, d] = parseYmd(ymd);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// liczba dni od a do b (b - a); b pozniejsze = dodatnie
+export function daysBetween(a, b) {
+  const [ya, ma, da] = parseYmd(a);
+  const [yb, mb, db] = parseYmd(b);
+  return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86400000);
 }
 
 export function daysInMonth(ym) {

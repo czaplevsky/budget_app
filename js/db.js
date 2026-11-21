@@ -20,6 +20,15 @@ const ORIGIN_LABELS = {
   import: 'import',
 };
 
+// Rodzaje wpisów (F5): brak pola kind = 'expense' (wszystkie dotychczasowe wpisy).
+const ENTRY_KINDS = ['expense', 'cardRepay', 'income', 'transfer'];
+const KIND_LABELS = {
+  expense: 'wydatek',
+  cardRepay: 'spłata karty',
+  income: 'wpływ',
+  transfer: 'przelew własny',
+};
+
 const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
 
 const DEFAULT_BASKETS = [
@@ -237,12 +246,34 @@ export async function loadAll() {
 // Zapis wpisów
 // ---------------------------------------------------------------------------
 
+/** Rodzaj wpisu: brak (undefined/null) = 'expense'. */
+function entryKindOf(e) {
+  return e.kind === undefined || e.kind === null ? 'expense' : e.kind;
+}
+
 function validateEntryShape(e) {
+  const kind = entryKindOf(e);
+  if (!ENTRY_KINDS.includes(kind)) {
+    throw new Error('Nieznany rodzaj wpisu.');
+  }
   if (!Number.isInteger(e.amount) || e.amount <= 0) {
     throw new Error('Kwota musi być większa od zera.');
   }
-  if (typeof e.basket !== 'string' || !e.basket) {
-    throw new Error('Wybierz koszyk.');
+  if (kind === 'expense') {
+    if (typeof e.basket !== 'string' || !e.basket) {
+      throw new Error('Wybierz koszyk.');
+    }
+  } else {
+    // spłata karty, wpływ, przelew własny: poza koszykami, basket to pusty string (nie null)
+    if (e.basket !== '') {
+      throw new Error('Ten rodzaj wpisu nie należy do żadnego koszyka.');
+    }
+    if (e.reimb) {
+      throw new Error('Do zwrotu dotyczy tylko wydatku.');
+    }
+    if ((kind === 'cardRepay' || kind === 'transfer') && e.source !== 'konto') {
+      throw new Error('Ten rodzaj wpisu schodzi zawsze z konta.');
+    }
   }
   if (!SOURCES.includes(e.source)) {
     throw new Error('Wybierz źródło płatności.');
@@ -252,6 +283,12 @@ function validateEntryShape(e) {
   }
   if (!ORIGINS.includes(e.origin)) {
     throw new Error('Nieznane pochodzenie wpisu.');
+  }
+  if (e.reimbDone !== undefined && e.reimbDone !== null && !isValidYmd(e.reimbDone)) {
+    throw new Error('Data zwrotu jest niepoprawna.');
+  }
+  if (e.reimbIncomeId !== undefined && e.reimbIncomeId !== null && typeof e.reimbIncomeId !== 'string') {
+    throw new Error('Powiązanie ze zwrotem jest niepoprawne.');
   }
 }
 
@@ -283,10 +320,35 @@ export async function saveEntry(partial) {
   merged.note = typeof merged.note === 'string' ? merged.note.trim() : '';
   if (merged.occId === undefined || merged.occId === null || merged.occId === '') delete merged.occId;
 
+  // Rodzaj wpisu (F5). Potwierdzenia płatności (occId) nie da się przerobić na inny rodzaj.
+  const kind = entryKindOf(merged);
+  if (merged.kind === undefined || merged.kind === null) delete merged.kind;
+  if (existing && existing.occId && kind !== entryKindOf(existing)) {
+    throw new Error('Potwierdzenia płatności nie da się zmienić na inny rodzaj wpisu.');
+  }
+  if (kind !== 'expense') {
+    // spłata karty / wpływ / przelew własny: poza koszykami, bez zwrotu, bez powiązania z płatnością planowaną
+    merged.basket = '';
+    merged.isRefund = false;
+    delete merged.reimb;
+    delete merged.reimbDone;
+    delete merged.reimbIncomeId;
+    delete merged.occId;
+    if (kind === 'cardRepay' || kind === 'transfer') merged.source = 'konto';
+    else if (kind === 'income' && !merged.source) merged.source = 'konto';
+  } else {
+    if (merged.reimb) merged.reimb = true;
+    else delete merged.reimb;
+    if (merged.reimbDone === null || merged.reimbDone === '') delete merged.reimbDone;
+    if (merged.reimbIncomeId === null || merged.reimbIncomeId === '') delete merged.reimbIncomeId;
+  }
+
   validateEntryShape(merged);
 
-  const basket = await req(baskets.get(merged.basket));
-  if (!basket) throw new Error('Taki koszyk nie istnieje.');
+  if (kind === 'expense') {
+    const basket = await req(baskets.get(merged.basket));
+    if (!basket) throw new Error('Taki koszyk nie istnieje.');
+  }
 
   entries.put(merged);
   await done;
@@ -315,6 +377,91 @@ export async function deleteEntry(id) {
 
 export async function restoreEntry(id) {
   return setDeleted(id, false);
+}
+
+// ---------------------------------------------------------------------------
+// "Do zwrotu" (F5): rozliczenie zwrotu = wpis 'income' + znacznik na wydatku
+// ---------------------------------------------------------------------------
+
+/**
+ * Zwrot przyszedł. W jednej transakcji: tworzy wpis 'income' (konto, kwota domyślnie jak wydatek)
+ * i ustawia na wydatku reimbDone / reimbIncomeId. Zwraca { entry, income }.
+ */
+export async function settleReimb(id, opts) {
+  const { date, amount } = isPlainObject(opts) ? opts : {};
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readwrite');
+  const done = txDone(tx);
+  done.catch(() => {});
+  const store = tx.objectStore('entries');
+
+  const existing = await req(store.get(id));
+  if (!existing || existing.deleted) throw new Error('Nie znaleziono wpisu.');
+  if (entryKindOf(existing) !== 'expense' || !existing.reimb) {
+    throw new Error('Ten wpis nie jest oznaczony jako „do zwrotu”.');
+  }
+  if (existing.reimbDone) throw new Error('Zwrot tego wpisu jest już rozliczony.');
+  if (!isValidYmd(date)) throw new Error('Data zwrotu jest niepoprawna.');
+  const incomeAmount = amount === undefined || amount === null ? existing.amount : amount;
+  if (!Number.isInteger(incomeAmount) || incomeAmount <= 0) {
+    throw new Error('Kwota zwrotu musi być większa od zera.');
+  }
+
+  const createdAt = nowIso();
+  const income = {
+    id: crypto.randomUUID(),
+    kind: 'income',
+    date,
+    amount: incomeAmount,
+    isRefund: false,
+    basket: '',
+    source: 'konto',
+    note: ('Zwrot: ' + (typeof existing.note === 'string' ? existing.note : '')).trim(),
+    origin: 'manual',
+    deleted: false,
+    createdAt,
+    updatedAt: createdAt,
+  };
+  validateEntryShape(income);
+  const entry = { ...existing, reimbDone: date, reimbIncomeId: income.id, updatedAt: nowIso() };
+
+  store.put(income);
+  store.put(entry);
+  await done;
+  notifyChange();
+  return { entry, income };
+}
+
+/**
+ * "Cofnij" po settleReimb: wpis 'income' usuwany miękko, z wydatku znikają reimbDone / reimbIncomeId.
+ * Wpis bez rozliczonego zwrotu: nic nie robi (idempotentne). Zwraca { entry, income|null }.
+ */
+export async function unsettleReimb(id) {
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readwrite');
+  const done = txDone(tx);
+  done.catch(() => {});
+  const store = tx.objectStore('entries');
+
+  const existing = await req(store.get(id));
+  if (!existing) throw new Error('Nie znaleziono wpisu.');
+  if (!existing.reimbDone && !existing.reimbIncomeId) return { entry: existing, income: null };
+
+  let income = null;
+  if (existing.reimbIncomeId) {
+    const inc = await req(store.get(existing.reimbIncomeId));
+    if (inc) {
+      income = { ...inc, deleted: true, updatedAt: nowIso() };
+      store.put(income);
+    }
+  }
+  const entry = { ...existing, updatedAt: nowIso() };
+  delete entry.reimbDone;
+  delete entry.reimbIncomeId;
+  store.put(entry);
+  await done;
+  notifyChange();
+  return { entry, income };
 }
 
 // ---------------------------------------------------------------------------
@@ -657,17 +804,23 @@ export async function exportCsv() {
       return 0;
     });
 
-  const lines = [['data', 'miesiac', 'koszyk', 'kwota', 'zwrot', 'zrodlo', 'opis', 'pochodzenie'].join(';')];
+  const lines = [['data', 'miesiac', 'koszyk', 'kwota', 'zwrot', 'zrodlo', 'opis', 'pochodzenie', 'typ', 'do_zwrotu'].join(';')];
   for (const e of rows) {
+    const kind = entryKindOf(e);
+    // kwota ze znakiem: zwrot (isRefund) i wpływ ujemne; wydatek, spłata karty i przelew własny dodatnie
+    const negative = kind === 'income' || Boolean(e.isRefund);
+    const reimbCell = kind === 'expense' && e.reimb ? (e.reimbDone ? 'zwrócone' : 'tak') : 'nie';
     lines.push([
       e.date,
       String(e.date).slice(0, 7),
-      csvField(names.get(e.basket) ?? e.basket),
-      csvAmount(e.amount, e.isRefund),
+      csvField(e.basket ? (names.get(e.basket) ?? e.basket) : ''),
+      csvAmount(e.amount, negative),
       e.isRefund ? 'tak' : 'nie',
       csvField(SOURCE_LABELS[e.source] ?? e.source),
       csvField(e.note),
       csvField(ORIGIN_LABELS[e.origin] ?? e.origin),
+      csvField(KIND_LABELS[kind] ?? kind),
+      reimbCell,
     ].join(';'));
   }
   return {

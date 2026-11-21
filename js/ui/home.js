@@ -63,6 +63,47 @@ function tileHtml(b, ms, data) {
     '<div class="rest">zostało <b>' + fmtMoney(left) + '</b></div></button>';
 }
 
+// "do wypłaty" / "do końca miesiąca" (calc zwraca etykietę w mianowniku: 'wypłata' | 'koniec miesiąca')
+function paydayGen(p) { return p && p.label === 'wypłata' ? 'wypłaty' : 'końca miesiąca'; }
+
+// Blok "Konto i karta": cały klikalny, otwiera okno z ustawieniami (cash.js).
+function cashHtml(ctx) {
+  const c = ctx.cash;
+  if (!c) return '';
+  const k = c.konto, kr = c.karta, p = c.payday, bp = c.beforePayday, rb = c.reimb;
+  if (!k.set && !kr.set) {
+    return '<button type="button" class="card cash num" data-act="open-cash"><span class="cta"><span>Ustaw saldo konta i dług karty</span>' + ICON.fwd + '</span>' +
+      (rb && rb.total > 0 ? '<div class="cs"><div class="cl1"><span>Czekam na zwrot (' + rb.items.length + ')</span><b>' + fmtMoney(rb.total) + '</b></div></div>' : '') + '</button>';
+  }
+  const neg = (g) => (g < 0 ? ' neg' : '');
+  let h = '<button type="button" class="card cash num" data-act="open-cash">';
+  if (k.set) {
+    h += '<div class="cs"><div class="cl1"><span>Na koncie</span><b class="' + neg(k.balance).trim() + '">' + fmtMoney(k.balance) + '</b></div>' +
+      '<div class="cl2">stan z ' + dm(k.asOf) + (k.stale ? ' · <span class="wt">po wypłacie, zaktualizuj saldo</span>' : '') + '</div>';
+    if (bp.konto > 0) {
+      h += '<div class="cl2">Do ' + paydayGen(p) + ' ' + dm(p.date) + ' zejdzie jeszcze <b>' + fmtMoney(bp.konto) + '</b></div>';
+      if (c.kontoAtPayday != null) {
+        h += '<div class="cl2">' + (p.label === 'wypłata' ? 'Przed wypłatą' : 'Przed końcem miesiąca') + ' <b class="' + neg(c.kontoAtPayday).trim() + '">' + fmtMoney(c.kontoAtPayday) +
+          '</b> (bez wypłaty i codziennych wydatków)</div>';
+      }
+    }
+    h += '</div>';
+  }
+  if (kr.set) {
+    const bits = [];
+    if (kr.nextDue) bits.push('spłata do ' + dm(kr.nextDue));
+    if (kr.limit != null && kr.available != null) bits.push('dostępne <b class="' + neg(kr.available).trim() + '">' + fmtMoney(kr.available) + '</b>');
+    h += '<div class="cs"><div class="cl1"><span>Dług karty</span><b class="' + neg(kr.debt).trim() + '">' + fmtMoney(kr.debt) + '</b></div>';
+    if (bits.length) h += '<div class="cl2">' + bits.join(' · ') + '</div>';
+    if (bp.karta > 0) h += '<div class="cl2">do ' + paydayGen(p) + ' dojdzie jeszcze <b>' + fmtMoney(bp.karta) + '</b></div>';
+    h += '</div>';
+  }
+  if (rb && rb.total > 0) {
+    h += '<div class="cs"><div class="cl1"><span>Czekam na zwrot (' + rb.items.length + ')</span><b>' + fmtMoney(rb.total) + '</b></div></div>';
+  }
+  return h + '</button>';
+}
+
 function dueHtml(ms, data) {
   const due = ms.totals.due || [];
   if (!due.length) return '';
@@ -110,9 +151,11 @@ export function renderHome(ctx) {
     }
   });
   h += '<div class="pay num">' + (t.toPay > 0
-    ? '<div class="pl1"><span>Jeszcze zejdzie z konta</span><b>' + fmtMoney(t.toPay) + '</b></div>' +
+    ? '<div class="pl1"><span>Stałe i catering do zapłaty</span><b>' + fmtMoney(t.toPay) + '</b></div>' +
       '<div class="pl2">' + parts.join(' · ') + '</div>'
     : '<div class="pl2">Stałe i catering na ten miesiąc zapłacone.</div>') + '</div>';
+
+  h += cashHtml(ctx);
 
   h += dueHtml(ms, data);
 
@@ -141,4 +184,5 @@ export const actions = {
     if (d) d.scrollTop = 0;
   },
   async 'backup-now'(el, ctx) { await backupNow(ctx); },
+  'open-cash'(el, ctx) { ctx.openCash(); },
 };

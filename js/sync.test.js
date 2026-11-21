@@ -662,6 +662,73 @@ try {
       await S.disconnect();
     });
   });
+
+  // ================= F5: nowe rodzaje wpisów i ustawienia przez chmurę =================
+  await group('sync F5: rodzaje wpisow, reimb i ustawienia konta/karty przez chmure', async () => {
+    srv = makeServer(SECRET);
+    const cA = makeCtx();
+    const cB = makeCtx();
+    const settings = { kontoBalance: -12345, kontoAsOf: '2026-11-10', kontoAsOfAt: null, kartaDebt: 50000, kartaAsOf: '2026-11-10', kartaLimit: 300000, kartaDueDay: 20, paydayDay: 5 };
+    const sub = (e) => [e.kind, e.basket, e.source, e.isRefund, e.amount, e.reimb, e.note];
+    const ids = {};
+    let settled = null;
+    await on('f5A', async () => {
+      const rp = await D.saveEntry(ent({ kind: 'cardRepay', basket: '', amount: 20000, note: 'splata' }));
+      const inc = await D.saveEntry(ent({ kind: 'income', basket: '', source: 'gotowka', amount: 3000, note: 'wplyw' }));
+      const tr = await D.saveEntry(ent({ kind: 'transfer', basket: '', amount: 5000, note: 'przelew' }));
+      const rb = await D.saveEntry(ent({ reimb: true, amount: 4000, note: 'sluzbowy' }));
+      Object.assign(ids, { rp: rp.id, inc: inc.id, tr: tr.id, rb: rb.id });
+      for (const [k, v] of Object.entries(settings)) await D.setSetting(k, v);
+      const r = await S.connect(cA, SECRET);
+      eq([r.ok, r.pushed], [true, 9 + 4 + Object.keys(settings).length], 'F5 A: pelny sync wyslal koszyki, 4 wpisy nowych rodzajow i ustawienia');
+      const sv = srv.get('entry', rp.id).d;
+      eq([sv.kind, sv.basket, sv.source, sv.isRefund], ['cardRepay', '', 'konto', false], 'serwer: pelny obiekt cardRepay (kind, pusty basket) bez filtrowania pol');
+      eq([srv.get('entry', rb.id).d.reimb, srv.get('entry', inc.id).d.source], [true, 'gotowka'], 'serwer: reimb i zrodlo income');
+      eq([srv.get('setting', 'kontoBalance').d.value, srv.get('setting', 'kartaDebt').d.value, srv.get('setting', 'kontoAsOfAt').d.value], [-12345, 50000, null],
+        'serwer: ustawienia z wartoscia ujemna i null');
+    });
+    await on('f5B', async () => {
+      const r = await S.connect(cB, SECRET);
+      eq([r.ok, r.pushed], [true, 0], 'F5 B: connect pobral dane, nic nowego do wyslania');
+      const all = await D.loadAll();
+      for (const [name, id] of Object.entries(ids)) {
+        const got = all.entries.find((e) => e.id === id);
+        const want = srv.get('entry', id).d;
+        eq([Boolean(got), got && sub(got)], [true, sub(want)], 'B: wpis ' + name + ' zgodny z serwerem (kind, basket, source, kwota, reimb)');
+      }
+      eq(all.entries.find((e) => e.id === ids.rp).basket, '', 'B: cardRepay z pustym basket przeszedl walidacje applyRemote');
+      for (const [k, v] of Object.entries(settings)) {
+        eq([k in all.settings, all.settings[k]], [true, v], 'B: ustawienie ' + k + ' = ' + JSON.stringify(v));
+      }
+      // B rozlicza zwrot -> sync -> A widzi
+      settled = await D.settleReimb(ids.rb, { date: '2026-11-12' });
+      const r2 = await S.syncNow(cB);
+      eq([r2.ok, r2.pushed], [true, 2], 'B: settleReimb: wydatek i nowy income poszly w gore');
+    });
+    await on('f5A', async () => {
+      const r = await S.syncNow(cA);
+      eq([r.ok, r.pulled], [true, 2], 'A: pobral rozliczenie zwrotu (wydatek + income)');
+      const all = await D.loadAll();
+      const rb = all.entries.find((e) => e.id === ids.rb);
+      const inc = all.entries.find((e) => e.id === settled.income.id);
+      eq([rb.reimbDone, rb.reimbIncomeId === settled.income.id], ['2026-11-12', true], 'A: wydatek ma reimbDone i reimbIncomeId z B');
+      eq([inc && inc.kind, inc && inc.amount, inc && inc.basket, inc && inc.note], ['income', 4000, '', 'Zwrot: sluzbowy'], 'A: income ze zwrotu na miejscu');
+      // A cofa -> B widzi nagrobek income i czysty wydatek
+      await D.unsettleReimb(ids.rb);
+      const r2 = await S.syncNow(cA);
+      eq([r2.ok, r2.pushed], [true, 2], 'A: unsettleReimb: wydatek i income-nagrobek poszly w gore');
+    });
+    await on('f5B', async () => {
+      const r = await S.syncNow(cB);
+      eq([r.ok, r.pulled], [true, 2], 'B: pobral Cofnij');
+      const all = await D.loadAll();
+      eq(all.entries.some((e) => e.id === settled.income.id), false, 'B: income po Cofnij znika z loadAll');
+      eq((await raw('entry', settled.income.id)).d.deleted, true, 'B: income zostaje jako nagrobek');
+      eq(['reimbDone' in all.entries.find((e) => e.id === ids.rb), all.entries.find((e) => e.id === ids.rb).reimb], [false, true], 'B: wydatek bez reimbDone, reimb zostaje');
+      const r3 = await S.syncNow(cB);
+      eq([r3.ok, r3.pulled, r3.pushed], [true, 0, 0], 'B: kolejny sync nic nie zmienia (idempotencja)');
+    });
+  });
 } catch (err) {
   record(false, 'sync: wyjatek poza grupa', String(err && err.stack ? err.stack : err));
 } finally {

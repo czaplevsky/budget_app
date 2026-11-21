@@ -1,5 +1,6 @@
 // Wspólne drobiazgi UI: escapowanie, ikony, pierścienie/paski, wiersz wpisu.
 import { fmtMoney, fmtDateShort } from '../format.js';
+import { entryKind } from '../calc.js';
 
 export const SOURCES = ['konto', 'kredyt', 'revolut', 'gotowka'];
 export const SRC_LABEL = { konto: 'Konto / BLIK', kredyt: 'Karta kredytowa', revolut: 'Revolut', gotowka: 'Gotówka' };
@@ -113,15 +114,34 @@ export function ringHtml(b) {
   return h;
 }
 
+// Rodzaje wpisów poza wydatkiem (kontrakt F5): etykiety w UI.
+export const KIND_LABEL = { expense: 'Wydatek', cardRepay: 'Spłata karty', income: 'Wpływ', transfer: 'Przelew własny' };
+
+// Etykieta wpisu bez opisu: dla wpisów poza budżetem nazwa rodzaju, dla wydatku nazwa koszyka.
+export function entryLabel(e, basketName) {
+  const k = entryKind(e);
+  return k !== 'expense' ? KIND_LABEL[k] : (basketName || '');
+}
+
 // Wiersz wpisu (przycisk -> edycja). showBasket: pokaż nazwę koszyka w drugiej linii.
+// Wpisy poza budżetem (Spłata karty, Wpływ, Przelew własny, "do zwrotu") mają neutralną kwotę.
 export function entryRow(e, basketName, showBasket) {
-  const title = e.note ? esc(e.note) : esc(basketName || '');
-  const amt = e.isRefund ? '+' + fmtMoney(e.amount) : fmtMoney(e.amount);
-  return '<button type="button" class="entry" data-act="edit-entry" data-id="' + esc(e.id) + '">' +
+  const kind = entryKind(e);
+  const kl = kind !== 'expense' ? KIND_LABEL[kind] : '';
+  const nb = kind !== 'expense' || !!e.reimb;
+  const title = e.note ? esc(e.note) : esc(kl || basketName || '');
+  const plus = e.isRefund || kind === 'income';
+  const amt = plus ? '+' + fmtMoney(e.amount) : fmtMoney(e.amount);
+  const reimbChip = e.reimb
+    ? (e.reimbDone ? '<span class="src good">zwrócone</span>' : '<span class="src warnc">do zwrotu</span>')
+    : '';
+  let tail = '';
+  if (kl) tail = e.note ? '<span class="ebk">' + esc(kl) + '</span>' : '';
+  else if (showBasket && e.note) tail = '<span class="ebk">' + esc(basketName || '') + '</span>';
+  return '<button type="button" class="entry' + (nb ? ' nb' : '') + '" data-act="edit-entry" data-id="' + esc(e.id) + '">' +
     '<span class="e1"><span class="ds">' + title + (e.isRefund ? ' <span class="src good">zwrot</span>' : '') + '</span>' +
     '<span class="a num' + (e.isRefund ? ' neg' : '') + '">' + amt + '</span></span>' +
-    '<span class="e2 num" style="display:flex"><span>' + esc(shortDate(e.date)) + '</span>' + srcChip(e.source) +
-    (showBasket && e.note ? '<span class="ebk">' + esc(basketName || '') + '</span>' : '') + '</span></button>';
+    '<span class="e2 num" style="display:flex"><span>' + esc(shortDate(e.date)) + '</span>' + srcChip(e.source) + reimbChip + tail + '</span></button>';
 }
 
 function shortDate(ymd) { return fmtDateShort(ymd); }

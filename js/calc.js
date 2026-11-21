@@ -1,11 +1,65 @@
 // calc.js: czysta matematyka budzetu (kontrakt, sekcje 4-5). Bez DOM, IndexedDB i new Date().
 // Kwoty: grosze (int). Daty: 'YYYY-MM-DD'. `today` przychodzi z zewnatrz.
-import { monthOf, daysInMonth, addDays, dayOfWeek } from './format.js';
+import { monthOf, daysInMonth, addDays, dayOfWeek, shiftMonth, daysBetween } from './format.js';
 
 const pad2 = (n) => (n < 10 ? '0' + n : String(n));
 
 export function signed(entry) {
   return entry.isRefund ? -entry.amount : entry.amount;
+}
+
+// rodzaj wpisu (F5): brak pola = zwykly wydatek
+export function entryKind(e) {
+  return e.kind || 'expense';
+}
+
+// wpis budzetowy: tylko takie wchodza do koszykow, sum, weekendu i salda wakacji
+export function isBudgetEntry(e) {
+  return !e.deleted && entryKind(e) === 'expense' && !e.reimb;
+}
+
+// dzien miesiaca `day` (obciety do dni miesiaca) w miesiacu ym -> 'YYYY-MM-DD'
+function dayInMonth(ym, day) {
+  return ym + '-' + pad2(Math.min(day, daysInMonth(ym)));
+}
+
+function normDay(day) {
+  if (typeof day !== 'number' || !isFinite(day)) return null;
+  const d = Math.floor(day);
+  return d >= 1 ? d : null;
+}
+
+// najblizsza data o numerze dnia `day`: > today (inclusive=false) albo >= today (inclusive=true)
+export function nextDayOccurrence(today, day, inclusive) {
+  const d = normDay(day);
+  if (d === null) return null;
+  const ym = monthOf(today);
+  const cand = dayInMonth(ym, d);
+  if (inclusive ? cand >= today : cand > today) return cand;
+  return dayInMonth(shiftMonth(ym, 1), d);
+}
+
+// najpozniejsza data o numerze dnia `day` <= today
+export function prevDayOccurrence(today, day) {
+  const d = normDay(day);
+  if (d === null) return null;
+  const ym = monthOf(today);
+  const cand = dayInMonth(ym, d);
+  if (cand <= today) return cand;
+  return dayInMonth(shiftMonth(ym, -1), d);
+}
+
+// czy wpis jest PO zdjeciu salda/dlugu (liczy sie do wyniku): data pozniejsza niz asOf,
+// albo ta sama data, a wpis dodany po chwili zdjecia (asOfAt)
+export function afterSnapshot(e, asOf, asOfAt) {
+  if (!asOf || !e.date) return false;
+  if (e.date > asOf) return true;
+  if (e.date === asOf && asOfAt) {
+    const created = Date.parse(e.createdAt);
+    const snap = Date.parse(asOfAt);
+    return !isNaN(created) && !isNaN(snap) && created > snap;
+  }
+  return false;
 }
 
 function monthsDiff(a, b) { // liczba miesiecy od a do b ('YYYY-MM')
@@ -93,6 +147,25 @@ function basketStatus(kind, spent, limit, pace, planned) {
   return 'ok';
 }
 
+// wystapienia platnosci miesiaca ze stanem: confirmed / skipped / due / pending
+function buildOccs(schedules, ym, entryByOcc, skipped, today) {
+  return occurrencesForMonth(schedules, ym).map((o) => {
+    const ent = entryByOcc.get(o.occId);
+    const state = ent ? 'confirmed' : skipped.has(o.occId) ? 'skipped' : o.date <= today ? 'due' : 'pending';
+    return { ...o, state, entryId: ent ? ent.id : null, paidAmount: ent ? signed(ent) : null };
+  });
+}
+
+function occIndexes(entries, occStates) {
+  const entryByOcc = new Map();
+  for (const e of entries) {
+    if (!e.deleted && e.occId && !entryByOcc.has(e.occId)) entryByOcc.set(e.occId, e);
+  }
+  const skipped = new Set();
+  for (const s of occStates || []) if (s && s.state === 'skipped') skipped.add(s.occId);
+  return { entryByOcc, skipped };
+}
+
 export function monthState(ym, data, today) {
   const basketsIn = data.baskets || [];
   const entries = (data.entries || []).filter((e) => !e.deleted);
@@ -107,20 +180,14 @@ export function monthState(ym, data, today) {
   const dayOfMonth = isCurrent ? Number(today.slice(8, 10)) : isPast ? dim : 0;
   const daysLeft = isCurrent ? dim - dayOfMonth + 1 : isPast ? 0 : dim;
 
-  const entryByOcc = new Map();
-  for (const e of entries) {
-    if (e.occId && !entryByOcc.has(e.occId)) entryByOcc.set(e.occId, e);
-  }
-  const skipped = new Set();
-  for (const s of occStates) if (s && s.state === 'skipped') skipped.add(s.occId);
+  // potwierdzenia platnosci: ze wszystkich nieusunietych wpisow (occId ma zwykly wydatek)
+  const { entryByOcc, skipped } = occIndexes(entries, occStates);
+  const occs = buildOccs(schedules, ym, entryByOcc, skipped, today);
 
-  const occs = occurrencesForMonth(schedules, ym).map((o) => {
-    const ent = entryByOcc.get(o.occId);
-    const state = ent ? 'confirmed' : skipped.has(o.occId) ? 'skipped' : o.date <= today ? 'due' : 'pending';
-    return { ...o, state, entryId: ent ? ent.id : null, paidAmount: ent ? signed(ent) : null };
-  });
-
-  const monthEntries = entries.filter((e) => monthOf(e.date) === ym);
+  // F5: do koszykow i sum wchodza tylko wpisy budzetowe (bez cardRepay, income, transfer, reimb)
+  const budgetEntries = entries.filter(isBudgetEntry);
+  const monthEntries = budgetEntries.filter((e) => monthOf(e.date) === ym);
+  const allMonthEntries = entries.filter((e) => monthOf(e.date) === ym);
   const weekend = weekendRange(today);
 
   // extra / deleted: tylko gdy widoczny w miesiacu albo ma w nim wpisy (wydatki nie znikaja z sum)
@@ -133,6 +200,9 @@ export function monthState(ym, data, today) {
     .map((b) => {
       const bEntries = monthEntries.filter((e) => e.basket === b.id).sort(cmpEntriesDesc);
       const spent = bEntries.reduce((s, e) => s + signed(e), 0);
+      const bReimb = allMonthEntries
+        .filter((e) => e.basket === b.id && entryKind(e) === 'expense' && e.reimb)
+        .sort(cmpEntriesDesc);
       const bOccs = occs.filter((o) => o.basket === b.id);
       const planned = bOccs.reduce((s, o) => (o.state === 'due' || o.state === 'pending' ? s + o.amount : s), 0);
 
@@ -161,10 +231,11 @@ export function monthState(ym, data, today) {
         pace,
         status,
         entries: bEntries,
+        reimbEntries: bReimb,
         occurrences: bOccs,
       };
       if (typeof b.weekendLimit === 'number' && b.weekendLimit > 0) {
-        const wSpent = entries
+        const wSpent = budgetEntries
           .filter((e) => e.basket === b.id && (e.date === weekend.from || e.date === weekend.to))
           .reduce((s, e) => s + signed(e), 0);
         out.weekend = { from: weekend.from, to: weekend.to, spent: wSpent, limit: b.weekendLimit };
@@ -212,9 +283,20 @@ export function monthState(ym, data, today) {
     const asOf = settings.wakacjeAsOf || null;
     let after = 0;
     if (asOf) {
-      for (const e of entries) if (e.basket === 'wyjazdy' && e.date > asOf) after += signed(e);
+      for (const e of budgetEntries) if (e.basket === 'wyjazdy' && e.date > asOf) after += signed(e);
     }
     wakacje = { balance: settings.wakacjeBalance - after, asOf };
+  }
+
+  // poza budzetem: sumy kwot wpisow miesiaca, ktore nie wchodza do koszykow
+  const nonBudget = { cardRepay: 0, income: 0, transfer: 0, reimb: 0 };
+  for (const e of allMonthEntries) {
+    const k = entryKind(e);
+    if (k === 'expense') {
+      if (e.reimb) nonBudget.reimb += e.amount;
+    } else if (k in nonBudget) {
+      nonBudget[k] += e.amount;
+    }
   }
 
   return {
@@ -226,7 +308,7 @@ export function monthState(ym, data, today) {
     isCurrent,
     isPast,
     baskets,
-    totals: { limitAll, spentAll, daily, perDay, toPay, due, bySource, outsideSpent, wakacje, extra },
+    totals: { limitAll, spentAll, daily, perDay, toPay, due, bySource, outsideSpent, wakacje, extra, nonBudget },
   };
 }
 
@@ -241,10 +323,126 @@ export function historyGroups(entries, ym, basketId) {
       g = { date: e.date, total: 0, entries: [] };
       groups.push(g);
     }
-    g.total += signed(e);
+    if (isBudgetEntry(e)) g.total += signed(e); // suma dnia tylko z wpisow budzetowych
     g.entries.push(e);
   }
   return groups;
+}
+
+// ---------- F5: saldo konta, dlug karty, do zwrotu ----------
+
+function numSetting(v) {
+  return typeof v === 'number' && isFinite(v) ? v : null;
+}
+function ymdSetting(v) {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+}
+function dayOfMonthSetting(v) {
+  return typeof v === 'number' && isFinite(v) && v >= 1 && v <= 31 ? Math.floor(v) : null;
+}
+
+function kontoEffect(e) {
+  switch (entryKind(e)) {
+    case 'cardRepay':
+    case 'transfer':
+      return -e.amount;
+    case 'income':
+      return e.source === 'konto' ? e.amount : 0;
+    default: // expense (takze reimb: schodzi z konta)
+      return e.source === 'konto' ? -signed(e) : 0;
+  }
+}
+
+function kartaEffect(e) {
+  switch (entryKind(e)) {
+    case 'cardRepay':
+      return -e.amount;
+    case 'income':
+    case 'transfer':
+      return 0;
+    default:
+      return e.source === 'kredyt' ? signed(e) : 0;
+  }
+}
+
+export function cashState(data, today) {
+  const entries = (data.entries || []).filter((e) => !e.deleted);
+  const settings = data.settings || {};
+
+  // konto
+  const kontoBalance = numSetting(settings.kontoBalance);
+  const kontoAsOf = ymdSetting(settings.kontoAsOf);
+  const kontoSet = kontoBalance !== null && kontoAsOf !== null;
+  let kontoNow = null;
+  if (kontoSet) {
+    kontoNow = kontoBalance;
+    for (const e of entries) if (afterSnapshot(e, kontoAsOf, settings.kontoAsOfAt)) kontoNow += kontoEffect(e);
+  }
+  const kontoAge = kontoSet ? daysBetween(kontoAsOf, today) : null;
+  const paydayDay = dayOfMonthSetting(settings.paydayDay);
+  let stale = false;
+  if (kontoSet) {
+    stale = paydayDay !== null ? kontoAsOf < prevDayOccurrence(today, paydayDay) : kontoAge >= 14;
+  }
+
+  // karta
+  const kartaDebt = numSetting(settings.kartaDebt);
+  const kartaAsOf = ymdSetting(settings.kartaAsOf);
+  const kartaSet = kartaDebt !== null && kartaAsOf !== null;
+  let kartaNow = null;
+  if (kartaSet) {
+    kartaNow = kartaDebt;
+    for (const e of entries) if (afterSnapshot(e, kartaAsOf, settings.kartaAsOfAt)) kartaNow += kartaEffect(e);
+  }
+  const kartaLimit = numSetting(settings.kartaLimit);
+  const dueDay = dayOfMonthSetting(settings.kartaDueDay);
+
+  // wyplata
+  const paydayDate = paydayDay !== null
+    ? nextDayOccurrence(today, paydayDay, false)
+    : monthOf(today) + '-' + pad2(daysInMonth(monthOf(today)));
+
+  // platnosci planowane przed wyplata
+  const { entryByOcc, skipped } = occIndexes(entries, data.occStates);
+  const items = [];
+  const lastYm = monthOf(paydayDate);
+  for (let ym = monthOf(today); ym <= lastYm; ym = shiftMonth(ym, 1)) {
+    for (const o of buildOccs(data.schedules || [], ym, entryByOcc, skipped, today)) {
+      if (o.state === 'due' || (o.state === 'pending' && o.date < paydayDate)) items.push(o);
+    }
+  }
+  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.occId < b.occId ? -1 : a.occId > b.occId ? 1 : 0));
+  let bpKonto = 0;
+  let bpKarta = 0;
+  for (const o of items) {
+    if (o.source === 'konto') bpKonto += o.amount;
+    else if (o.source === 'kredyt') bpKarta += o.amount;
+  }
+
+  // do zwrotu
+  const reimbItems = entries
+    .filter((e) => entryKind(e) === 'expense' && e.reimb && !e.reimbDone)
+    .sort(cmpEntriesDesc);
+  const reimbTotal = reimbItems.reduce((s, e) => s + e.amount, 0);
+
+  return {
+    konto: { set: kontoSet, balance: kontoNow, asOf: kontoAsOf, ageDays: kontoAge, stale },
+    karta: {
+      set: kartaSet,
+      debt: kartaNow,
+      asOf: kartaAsOf,
+      ageDays: kartaSet ? daysBetween(kartaAsOf, today) : null,
+      limit: kartaLimit,
+      available: kartaSet && kartaLimit !== null ? kartaLimit - kartaNow : null,
+      dueDay,
+      nextDue: dueDay !== null ? nextDayOccurrence(today, dueDay, true) : null,
+    },
+    payday: { day: paydayDay, date: paydayDate, label: paydayDay !== null ? 'wypłata' : 'koniec miesiąca' },
+    beforePayday: { items, konto: bpKonto, karta: bpKarta },
+    kontoAtPayday: kontoSet ? kontoNow - bpKonto : null,
+    kartaAtPayday: kartaSet ? kartaNow + bpKarta : null,
+    reimb: { total: reimbTotal, items: reimbItems },
+  };
 }
 
 export function monthsWithData(entries, today) {

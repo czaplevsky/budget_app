@@ -1,6 +1,6 @@
 // Koszyki: punkt wejścia. loadAll() -> monthState() -> render. Stan UI w zwykłym obiekcie.
 import { openDb, loadAll, requestPersist, isPersisted } from './db.js';
-import { monthState, monthsWithData } from './calc.js';
+import { monthState, monthsWithData, cashState } from './calc.js';
 import { todayYmd, monthOf } from './format.js';
 import { initToast, showToast } from './ui/toast.js';
 import * as home from './ui/home.js';
@@ -12,6 +12,7 @@ import * as month from './ui/month.js';
 import * as settings from './ui/settings.js';
 import * as welcome from './ui/welcome.js';
 import * as plans from './ui/plans.js';
+import * as cash from './ui/cash.js';
 import { initSync } from './sync.js';
 
 const ui = {
@@ -22,6 +23,7 @@ const ui = {
   basket: null,       // otwarty koszyk (szczegóły)
   sheet: null,        // stan arkusza dodawania/edycji
   next: null,         // propozycja następnej płatności
+  cash: null,         // stan okna "Konto i karta" (null = zamknięte)
   importMsg: null,    // wynik wczytania kopii
   pasteText: '',
   welcomePaste: false,
@@ -42,10 +44,12 @@ const ctx = {
   data: null,
   ms: null,
   msMonth: null,
+  cash: null,         // cashState(): konto, karta, wypłata, zwroty (kontrakt F5)
   today: null,
   reload,
   render,
   openSheet: (init) => sheet.openSheet(ctx, init),
+  openCash: () => cash.openCash(ctx),
 };
 
 const VIEWS = { home: 'v-home', hist: 'v-hist', month: 'v-month', set: 'v-set' };
@@ -74,6 +78,8 @@ async function doReload(opts) {
   ctx.today = todayYmd();
   const cur = monthOf(ctx.today);
   ctx.ms = monthState(cur, ctx.data, ctx.today);
+  // błąd w cashState nie może zablokować reszty appki (blok "Konto i karta" po prostu się nie pokaże)
+  try { ctx.cash = cashState(ctx.data, ctx.today); } catch (err) { console.error(err); ctx.cash = null; }
   // wybrany miesiąc zniknął z listy (usunięty ostatni wpis) → wracamy do bieżącego, żeby nie utknąć
   const avail = monthsWithData(ctx.data.entries, ctx.today);
   if (ui.month && !avail.includes(ui.month)) ui.month = null;
@@ -104,7 +110,7 @@ function render(opts) {
   occ.renderDialog(ctx);
 }
 
-const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, occ.actions, history.actions, month.actions, settings.actions, welcome.actions, plans.actions, {
+const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, occ.actions, history.actions, month.actions, settings.actions, welcome.actions, plans.actions, cash.actions, {
   tab(el) {
     const t = el.dataset.tab;
     if (t === ui.tab && ui.basket == null) {
@@ -117,8 +123,8 @@ const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, o
     render();
   },
 });
-const changes = Object.assign({}, sheet.changes, occ.changes, settings.changes, plans.changes);
-const inputs = Object.assign({}, sheet.inputs, settings.inputs, welcome.inputs, plans.inputs);
+const changes = Object.assign({}, sheet.changes, occ.changes, settings.changes, plans.changes, cash.changes);
+const inputs = Object.assign({}, sheet.inputs, settings.inputs, welcome.inputs, plans.inputs, cash.inputs);
 
 function fail(err) {
   console.error(err);

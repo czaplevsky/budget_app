@@ -1,40 +1,61 @@
 // Arkusz dodawania / edycji wpisu z własną klawiaturą kwoty.
+// Cztery rodzaje wpisu (kontrakt F5): Wydatek, Spłata karty, Wpływ, Przelew własny. Tylko Wydatek ma koszyk.
 import { saveEntry, deleteEntry, restoreEntry, setSetting } from '../db.js';
 import { fmtMoney, fmtDateShort, keypadPress, amountInputToGrosze, addDays, monthOf } from '../format.js';
-import { basketsForMonth } from '../calc.js';
-import { esc, ICON, SOURCES, SRC_SHORT, dm, groszeToKeypad, isPlan } from './util.js';
+import { basketsForMonth, entryKind } from '../calc.js';
+import { esc, ICON, SOURCES, SRC_SHORT, dm, groszeToKeypad, isPlan, KIND_LABEL, entryLabel } from './util.js';
 import { findOcc, maybeAskNext } from './occ.js';
 import { showToast } from './toast.js';
 import { readReceipt } from './receipt.js';
 
 function $(id) { return document.getElementById(id); }
 
+const KINDS = [['expense', 'Wydatek'], ['cardRepay', 'Spłata karty'], ['income', 'Wpływ'], ['transfer', 'Przelew']];
+const TITLES = { expense: 'Nowy wydatek', cardRepay: 'Spłata karty', income: 'Nowy wpływ', transfer: 'Przelew własny' };
+const KIND_HINT = {
+  cardRepay: 'To nie wydatek: zmniejsza konto i dług karty.',
+  income: 'Zwiększa saldo konta (gdy źródło to Konto). Nie liczy się do koszyków.',
+  transfer: 'Pieniądze wychodzą z konta na Twój inny rachunek (np. oszczędności). To nie wydatek.',
+};
+
+function defaultSource(ctx) {
+  const lastSrc = ctx.data.settings && ctx.data.settings.lastSource;
+  return SOURCES.indexOf(lastSrc) >= 0 ? lastSrc : 'konto';
+}
+
 export function openSheet(ctx, init) {
   init = init || {};
-  const lastSrc = ctx.data.settings && ctx.data.settings.lastSource;
   const f = {
     id: null,
+    kind: 'expense',
     amt: '',
     basket: init.basket || null,
     date: ctx.today,
-    source: SOURCES.indexOf(lastSrc) >= 0 ? lastSrc : 'konto',
+    source: defaultSource(ctx),
     note: '',
     refund: false,
+    reimb: false,
     occId: null,
+    occLock: false,     // potwierdzenie płatności planowanej: rodzaj wpisu zablokowany na Wydatek
+    prevSource: null,   // źródło wydatku zapamiętane przy przełączeniu na inny rodzaj
     daysOpen: false,
     busy: false,
     original: null,
   };
   if (init.entry) {
     const e = init.entry;
+    const k = entryKind(e);
     f.id = e.id;
+    f.kind = k;
     f.amt = groszeToKeypad(e.amount);
-    f.basket = e.basket;
+    f.basket = k === 'expense' && e.basket ? e.basket : null;
     f.date = e.date;
     f.source = e.source;
     f.note = e.note || '';
-    f.refund = !!e.isRefund;
+    f.refund = k === 'expense' && !!e.isRefund;
+    f.reimb = k === 'expense' && !!e.reimb;
     f.occId = e.occId || null;
+    f.occLock = !!e.occId;
     f.original = Object.assign({}, e);
   } else if (init.occ) {
     const o = init.occ;
@@ -43,6 +64,7 @@ export function openSheet(ctx, init) {
     f.source = o.source;
     f.note = o.name;
     f.occId = o.occId;
+    f.occLock = true;
     f.date = o.date <= ctx.today ? o.date : ctx.today;
   }
   ctx.ui.sheet = f;
@@ -65,67 +87,108 @@ function dateLabel(ctx, ymd) {
   return fmtDateShort(ymd);
 }
 
+// wpis, któremu zwrot już wpłynął (settleReimb): ma powiązany wpływ, więc rodzaj i "Do zwrotu" są zablokowane
+function isReimbDone(f) { return !!(f.original && f.original.reimbDone); }
+
+function kindLocked(f) { return f.occLock || isReimbDone(f); }
+
+// zwrot i wpływ pokazują kwotę z plusem (pieniądze wracają)
+function isPlus(f) { return f.kind === 'income' || (f.kind === 'expense' && f.refund); }
+
 function amtText(f) {
-  return (f.refund && f.amt !== '' ? '+' : '') + esc(f.amt === '' ? '0' : f.amt);
+  return (isPlus(f) && f.amt !== '' ? '+' : '') + esc(f.amt === '' ? '0' : f.amt);
+}
+
+function amtClass(f) {
+  return 'amt num' + (f.amt === '' ? ' zero' : '') + (isPlus(f) ? ' refund' : '') + (f.scanning ? ' scanning' : '');
 }
 
 function saveLabel(ctx, f) {
   const g = amountInputToGrosze(f.amt);
+  if (f.kind !== 'expense') {
+    if (g > 0) return f.id ? 'Zapisz zmiany' : 'Zapisz · ' + esc(KIND_LABEL[f.kind]);
+    return 'Wpisz kwotę';
+  }
   const b = ctx.data.baskets.find((x) => x.id === f.basket);
   if (g > 0 && b) return f.id ? 'Zapisz zmiany' : 'Zapisz · ' + esc(b.name);
   return b ? 'Wpisz kwotę' : 'Wybierz koszyk';
 }
 
 function canSave(ctx, f) {
-  return amountInputToGrosze(f.amt) > 0 && !!ctx.data.baskets.find((x) => x.id === f.basket);
+  if (amountInputToGrosze(f.amt) <= 0) return false;
+  if (f.kind !== 'expense') return true;
+  return !!ctx.data.baskets.find((x) => x.id === f.basket);
 }
 
 export function renderSheet(ctx) {
   const f = ctx.ui.sheet;
   if (!f) return;
-  const sorted = ctx.data.baskets.slice().sort((a, b) => a.order - b.order);
-  // koszyki widoczne w miesiącu wybranej daty + zawsze aktualnie wybrany (edycja starego wpisu)
-  const visible = basketsForMonth(sorted, monthOf(f.date));
-  const baskets = sorted.filter((b) => visible.indexOf(b) >= 0 || b.id === f.basket);
-  const msb = ctx.ms.baskets.find((b) => b.id === f.basket);
+  const isExp = f.kind === 'expense';
   let h = '<div class="grab"></div><div class="sh-top"><button type="button" data-act="sheet-close">Anuluj</button>' +
-    '<h2>' + (f.id ? 'Edytuj wpis' : 'Nowy wydatek') + '</h2>' +
+    '<h2>' + (f.id ? 'Edytuj wpis' : TITLES[f.kind]) + '</h2>' +
     (f.id ? '<button type="button" class="dl" data-act="sheet-delete">Usuń</button>' : '<span class="ph"></span>') + '</div>';
-  h += '<div class="amt num' + (f.amt === '' ? ' zero' : '') + (f.refund ? ' refund' : '') + (f.scanning ? ' scanning' : '') + '" id="amt">' +
-    (f.scanning ? 'czytam paragon…' : amtText(f) + '<small>zł</small>') + '</div>';
-  h += '<div class="bgrid">' + baskets.map((b) =>
-    '<button type="button" class="bk' + (b.kind === 'outside' ? ' out2' : '') + (f.basket === b.id ? ' on' : '') + '" data-act="sheet-basket" data-id="' + esc(b.id) + '">' + esc(b.name) + '</button>'
-  ).join('') + '</div>';
 
-  // płatności planowane dla koszyka fixed/planned
-  if (!f.id && msb && isPlan(msb)) {
-    const occs = (msb.occurrences || []).filter((o) => o.state === 'due' || o.state === 'pending');
-    if (occs.length) {
-      h += '<div class="occs on">' + occs.map((o) =>
-        '<button type="button" class="chip' + (f.occId === o.occId ? ' on' : '') + ' num" data-act="sheet-occ" data-occ="' + esc(o.occId) + '">' +
-        esc(o.name) + ' · ' + dm(o.date) + ' · ' + fmtMoney(o.amount) + '</button>'
-      ).join('') + '</div>';
+  const lockKind = kindLocked(f);
+  h += '<div class="seg kseg' + (lockKind ? ' locked' : '') + '" role="group" aria-label="Rodzaj wpisu">' + KINDS.map((k) =>
+    '<button type="button" data-act="sheet-kind" data-k="' + k[0] + '" class="' + (f.kind === k[0] ? 'on' : '') + '"' + (lockKind ? ' disabled' : '') + '>' + esc(k[1]) + '</button>'
+  ).join('') + '</div>';
+  if (f.occLock) h += '<div class="hintk">Potwierdzenie płatności planowanej zostaje wydatkiem.</div>';
+  else if (isReimbDone(f)) h += '<div class="hintk">Zwrot już wpłynął, więc rodzaj wpisu jest zablokowany.</div>';
+
+  h += '<div class="' + amtClass(f) + '" id="amt">' +
+    (f.scanning ? 'czytam paragon…' : amtText(f) + '<small>zł</small>') + '</div>';
+
+  if (isExp) {
+    const sorted = ctx.data.baskets.slice().sort((a, b) => a.order - b.order);
+    // koszyki widoczne w miesiącu wybranej daty + zawsze aktualnie wybrany (edycja starego wpisu)
+    const visible = basketsForMonth(sorted, monthOf(f.date));
+    const baskets = sorted.filter((b) => visible.indexOf(b) >= 0 || b.id === f.basket);
+    const msb = ctx.ms.baskets.find((b) => b.id === f.basket);
+    h += '<div class="bgrid">' + baskets.map((b) =>
+      '<button type="button" class="bk' + (b.kind === 'outside' ? ' out2' : '') + (f.basket === b.id ? ' on' : '') + '" data-act="sheet-basket" data-id="' + esc(b.id) + '">' + esc(b.name) + '</button>'
+    ).join('') + '</div>';
+
+    // płatności planowane dla koszyka fixed/planned
+    if (!f.id && msb && isPlan(msb)) {
+      const occs = (msb.occurrences || []).filter((o) => o.state === 'due' || o.state === 'pending');
+      if (occs.length) {
+        h += '<div class="occs on">' + occs.map((o) =>
+          '<button type="button" class="chip' + (f.occId === o.occId ? ' on' : '') + ' num" data-act="sheet-occ" data-occ="' + esc(o.occId) + '">' +
+          esc(o.name) + ' · ' + dm(o.date) + ' · ' + fmtMoney(o.amount) + '</button>'
+        ).join('') + '</div>';
+      }
     }
+  } else {
+    h += '<div class="hintk">' + esc(KIND_HINT[f.kind]) + '</div>';
   }
 
   h += '<div class="opts"><button type="button" class="dchip" data-act="sheet-datechip">' + ICON.cal + esc(dateLabel(ctx, f.date)) + '</button>' +
-    '<button type="button" class="tog' + (f.refund ? ' on' : '') + '" data-act="sheet-refund">To zwrot<i></i></button></div>';
+    (isExp ? '<button type="button" class="tog c' + (f.refund ? ' on' : '') + '" data-act="sheet-refund">To zwrot<i></i></button>' +
+      '<button type="button" class="tog c' + (f.reimb ? ' on' : '') + '" data-act="sheet-reimb"' + (isReimbDone(f) ? ' disabled' : '') + '>Do zwrotu<i></i></button>' : '') + '</div>';
+  // opis przełącznika "Do zwrotu" tylko gdy włączony (oszczędza miejsce w arkuszu na 874 px)
+  if (isExp && f.reimb) h += '<div class="hintk">Nie liczy się do koszyka, ale schodzi z konta, dopóki nie wróci.</div>';
   const other = f.date !== ctx.today && f.date !== addDays(ctx.today, -1);
   h += '<div class="days' + (f.daysOpen ? ' on' : '') + '">' +
     '<button type="button" class="chip' + (f.date === ctx.today ? ' on' : '') + '" data-act="sheet-day" data-d="0">Dziś</button>' +
     '<button type="button" class="chip' + (f.date === addDays(ctx.today, -1) ? ' on' : '') + '" data-act="sheet-day" data-d="1">Wczoraj</button>' +
     '<label class="chip datepick' + (other ? ' on' : '') + '">' + (other ? esc(fmtDateShort(f.date)) : 'Inna data') +
     '<input type="date" value="' + esc(f.date) + '" data-change="sheet-date" aria-label="Wybierz datę"></label></div>';
-  h += '<div class="seg src2">' + SOURCES.map((s) =>
-    '<button type="button" data-act="sheet-src" data-s="' + s + '" class="' + (f.source === s ? 'on' : '') + '">' + esc(SRC_SHORT[s]) + '</button>'
-  ).join('') + '</div>';
-  h += '<input class="desc" id="note" data-input="sheet-note" placeholder="Opis / sklep (opcjonalnie)" maxlength="120" value="' + esc(f.note) + '" autocomplete="off" enterkeyhint="done">';
+
+  if (f.kind === 'cardRepay' || f.kind === 'transfer') {
+    // źródło stałe: Konto (nieedytowalne)
+    h += '<div class="seg src2 locked"><button type="button" class="on" disabled>' + esc(SRC_SHORT.konto) + '</button></div>';
+  } else {
+    h += '<div class="seg src2">' + SOURCES.map((s) =>
+      '<button type="button" data-act="sheet-src" data-s="' + s + '" class="' + (f.source === s ? 'on' : '') + '">' + esc(SRC_SHORT[s]) + '</button>'
+    ).join('') + '</div>';
+  }
+  h += '<input class="desc" id="note" data-input="sheet-note" placeholder="' + (isExp ? 'Opis / sklep (opcjonalnie)' : 'Opis (opcjonalnie)') + '" maxlength="120" value="' + esc(f.note) + '" autocomplete="off" enterkeyhint="done">';
   h += '<div class="keys">' + ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'back'].map((k) =>
     '<button type="button" class="key num" data-act="sheet-key" data-k="' + k + '"' + (k === 'back' ? ' aria-label="Usuń cyfrę"' : '') + '>' + (k === 'back' ? ICON.bs : k) + '</button>'
   ).join('') + '</div>';
   h += '<button type="button" class="primary" id="save" data-act="sheet-save"' + (canSave(ctx, f) ? '' : ' disabled') + '>' + saveLabel(ctx, f) + '</button>';
-  // Paragon na samym dole, w zasięgu kciuka (nowy wpis; przy edycji nie ma sensu)
-  if (!f.id) {
+  // Paragon na samym dole, w zasięgu kciuka (nowy wydatek; przy edycji i innych rodzajach nie ma sensu)
+  if (!f.id && isExp) {
     h += '<label class="scan scanbar' + (f.scanning ? ' busy' : '') + '">' + ICON.cam + (f.scanning ? 'Czytam…' : 'Paragon / zrzut') +
       (f.scanning ? '' : '<input type="file" accept="image/*" data-change="sheet-receipt" aria-label="Zdjęcie paragonu lub zrzut ekranu">') + '</label>';
   }
@@ -136,11 +199,16 @@ function updateAmt(ctx) {
   const f = ctx.ui.sheet;
   if (!f) return;
   const a = $('amt');
-  a.className = 'amt num' + (f.amt === '' ? ' zero' : '') + (f.refund ? ' refund' : '');
+  a.className = amtClass(f).replace(' scanning', '');
   a.innerHTML = amtText(f) + '<small>zł</small>';
   const s = $('save');
   s.disabled = !canSave(ctx, f);
   s.innerHTML = saveLabel(ctx, f);
+}
+
+// Migawka wpisu do "Cofnij" po edycji: jawne kind/reimb, bo saveEntry scala pola z wpisem już zapisanym.
+function undoSnapshot(base) {
+  return Object.assign({}, base, { kind: base.kind || 'expense', reimb: !!base.reimb });
 }
 
 export const actions = {
@@ -152,9 +220,25 @@ export const actions = {
     if (e) openSheet(ctx, { entry: e });
   },
   'sheet-close'(el, ctx) { if (ctx.ui.sheet) closeSheet(ctx); },
+  'sheet-kind'(el, ctx) {
+    const f = ctx.ui.sheet;
+    if (!f || kindLocked(f) || f.scanning) return;
+    const k = el.dataset.k;
+    if (!k || k === f.kind) return;
+    if (f.kind === 'expense') f.prevSource = f.source;
+    f.kind = k;
+    // przełączenie rodzaju czyści koszyk, zwrot, "Do zwrotu" i powiązanie z płatnością planowaną
+    f.basket = null;
+    f.refund = false;
+    f.reimb = false;
+    f.occId = null;
+    if (k === 'expense') f.source = f.prevSource || defaultSource(ctx);
+    else f.source = 'konto'; // Spłata karty i Przelew: Konto na stałe; Wpływ: Konto domyślnie
+    renderSheet(ctx);
+  },
   'sheet-basket'(el, ctx) {
     const f = ctx.ui.sheet;
-    if (!f) return;
+    if (!f || f.kind !== 'expense') return;
     if (f.basket !== el.dataset.id) f.occId = f.id ? f.occId : null;
     f.basket = el.dataset.id;
     renderSheet(ctx);
@@ -173,8 +257,17 @@ export const actions = {
   },
   'sheet-refund'(el, ctx) {
     const f = ctx.ui.sheet;
-    if (!f) return;
+    if (!f || f.kind !== 'expense') return;
     f.refund = !f.refund;
+    if (f.refund) f.reimb = false; // zwrot i "do zwrotu" się wykluczają
+    renderSheet(ctx);
+  },
+  'sheet-reimb'(el, ctx) {
+    const f = ctx.ui.sheet;
+    if (!f || f.kind !== 'expense') return;
+    if (isReimbDone(f)) return;
+    f.reimb = !f.reimb;
+    if (f.reimb) f.refund = false;
     renderSheet(ctx);
   },
   'sheet-datechip'(el, ctx) {
@@ -192,7 +285,7 @@ export const actions = {
   },
   'sheet-occ'(el, ctx) {
     const f = ctx.ui.sheet;
-    if (!f) return;
+    if (!f || f.kind !== 'expense') return;
     const id = el.dataset.occ;
     if (f.occId === id) {
       f.occId = null;
@@ -204,6 +297,7 @@ export const actions = {
       f.source = o.source;
       f.note = o.name;
       f.refund = false;
+      f.reimb = false;
       f.date = o.date <= ctx.today ? o.date : ctx.today;
     }
     renderSheet(ctx);
@@ -211,43 +305,56 @@ export const actions = {
   async 'sheet-save'(el, ctx) {
     const f = ctx.ui.sheet;
     if (!f || f.busy) return;
+    const kind = f.kind;
+    const isExp = kind === 'expense';
     const g = amountInputToGrosze(f.amt);
-    const basket = ctx.data.baskets.find((x) => x.id === f.basket);
-    if (!(g > 0) || !basket) return;
+    const basket = isExp ? ctx.data.baskets.find((x) => x.id === f.basket) : null;
+    if (!(g > 0) || (isExp && !basket)) return;
     f.busy = true;
     try {
       const base = f.original;
+      const source = kind === 'cardRepay' || kind === 'transfer' ? 'konto' : f.source;
       const entry = Object.assign({}, base || {}, {
         date: f.date,
         amount: g,
-        isRefund: !!f.refund,
-        basket: f.basket,
-        source: f.source,
+        isRefund: isExp && !!f.refund,
+        basket: isExp ? f.basket : '',
+        source,
         note: f.note.trim(),
-        origin: base ? base.origin : (f.occId ? 'schedule' : 'manual'),
+        origin: base ? base.origin : (isExp && f.occId ? 'schedule' : 'manual'),
         deleted: false,
       });
-      if (f.occId) entry.occId = f.occId; else delete entry.occId;
-      const occ = !base && f.occId ? findOcc(ctx, f.occId) : null;
+      // kind: brak = wydatek (stare wpisy zostają bez pola); zmiana z innego rodzaju na wydatek ustawia go jawnie
+      if (!isExp) entry.kind = kind;
+      else if (base && base.kind) entry.kind = 'expense';
+      else delete entry.kind;
+      // "Do zwrotu": tylko wydatek; wyłączenie na wpisie, który je miał, zapisuje false (saveEntry scala pola)
+      if (isExp && f.reimb) entry.reimb = true;
+      else if (base && base.reimb) entry.reimb = false;
+      else delete entry.reimb;
+      if (isExp && f.occId) entry.occId = f.occId; else delete entry.occId;
+      const occ = isExp && !base && f.occId ? findOcc(ctx, f.occId) : null;
       const saved = await saveEntry(entry);
-      await setSetting('lastSource', f.source);
+      if (isExp) await setSetting('lastSource', f.source);
       if (occ) maybeAskNext(ctx, occ, saved.date || f.date);
       closeSheet(ctx);
       await ctx.reload();
+      const label = isExp ? basket.name : KIND_LABEL[kind];
       if (base) {
-        showToast('Zapisano zmiany · ' + basket.name, async () => {
-          await saveEntry(base);
+        showToast('Zapisano zmiany · ' + label, async () => {
+          await saveEntry(undoSnapshot(base));
           await ctx.reload();
         });
       } else {
-        showToast('Zapisano · ' + basket.name + ' ' + fmtMoney(f.refund ? g : -g, { sign: true }), async () => {
+        const plus = kind === 'income' || (isExp && f.refund);
+        showToast('Zapisano · ' + label + ' ' + fmtMoney(plus ? g : -g, { sign: true }) + (isExp && f.reimb ? ' · do zwrotu' : ''), async () => {
           await deleteEntry(saved.id);
           ctx.ui.next = null;
           await ctx.reload();
         });
       }
     } catch (err) {
-      showToast('Nie udało się zapisać');
+      showToast(err && err.message ? err.message : 'Nie udało się zapisać');
     } finally {
       f.busy = false;
     }
@@ -261,7 +368,7 @@ export const actions = {
     await deleteEntry(id);
     await ctx.reload();
     const bn = (ctx.data.baskets.find((x) => x.id === e.basket) || {}).name || '';
-    showToast('Usunięto · ' + (e.note || bn) + ' ' + fmtMoney(e.amount), async () => {
+    showToast('Usunięto · ' + (e.note || entryLabel(e, bn)) + ' ' + fmtMoney(e.amount), async () => {
       await restoreEntry(id);
       await ctx.reload();
     });
@@ -272,7 +379,7 @@ export const changes = {
   async 'sheet-receipt'(el, ctx) {
     const f = ctx.ui.sheet;
     const file = el.files && el.files[0];
-    if (!f || !file || f.scanning) return;
+    if (!f || !file || f.scanning || f.kind !== 'expense') return;
     f.scanning = true;
     renderSheet(ctx);
     try {
@@ -283,6 +390,7 @@ export const changes = {
       if (r.merchant) f.note = r.merchant;
       if (r.basket) { f.basket = r.basket; f.occId = null; }
       f.refund = r.refund;
+      if (f.refund) f.reimb = false;
       const miss = [];
       if (!r.grosze) miss.push('kwoty');
       if (!r.basket) miss.push('koszyka');

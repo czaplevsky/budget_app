@@ -23,6 +23,7 @@ const ASSETS = [
   './js/ui/welcome.js',
   './js/ui/receipt.js',
   './js/ui/plans.js',
+  './js/ui/cash.js',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',

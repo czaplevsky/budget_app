@@ -1,6 +1,6 @@
 // Historia: wpisy miesiąca po dniach, filtr koszyków.
 import { fmtMoney, fmtDayHeader, monthLabel, monthOf } from '../format.js';
-import { historyGroups, monthsWithData } from '../calc.js';
+import { historyGroups, monthsWithData, isBudgetEntry } from '../calc.js';
 import { esc, ICON, cap, entryRow } from './util.js';
 
 export function renderHistory(ctx) {
@@ -27,8 +27,9 @@ export function renderHistory(ctx) {
     h += '<div class="card empty"><b>Brak wpisów</b><br>' + (ui.histFilter === 'all' ? 'W tym miesiącu nic jeszcze nie ma.' : 'Dla tego filtra nic nie ma.') + '</div>';
   }
   groups.forEach((g) => {
-    h += '<div class="day num"><b>' + esc(cap(fmtDayHeader(g.date))) + (g.date === today ? ' · dziś' : '') + '</b>' +
-      '<span>suma dnia <em>' + fmtMoney(g.total) + '</em></span></div>' +
+    // suma dnia z calc liczy tylko wpisy budżetowe; dzień złożony wyłącznie z wpisów poza budżetem nie ma sumy
+    const sum = g.entries.some(isBudgetEntry) ? '<span>suma dnia <em>' + fmtMoney(g.total) + '</em></span>' : '<span>poza budżetem</span>';
+    h += '<div class="day num"><b>' + esc(cap(fmtDayHeader(g.date))) + (g.date === today ? ' · dziś' : '') + '</b>' + sum + '</div>' +
       '<div class="card list">' + g.entries.map((e) => entryRow(e, names[e.basket], true)).join('') + '</div>';
   });
   return h;

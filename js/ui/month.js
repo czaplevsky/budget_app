@@ -72,6 +72,17 @@ export function renderMonth(ctx) {
   h += '<div class="sec">Wg źródła</div><div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Źródło</th><th>Wydane</th></tr></thead><tbody>' + srows + '</tbody></table></div>';
   h += '<div class="note-s">Liczone łącznie z Wyjazdami. Karta kredytowa jest wyróżniona, bo plan mówi, żeby na nią nie dokładać.</div>';
 
+  // poza budżetem: wpisy, które nie wchodzą do żadnej z powyższych sum
+  const nb = t.nonBudget;
+  if (nb) {
+    const parts = [];
+    if (nb.cardRepay > 0) parts.push('spłata karty ' + fmtMoney(nb.cardRepay));
+    if (nb.income > 0) parts.push('wpływy ' + fmtMoney(nb.income));
+    if (nb.transfer > 0) parts.push('przelewy własne ' + fmtMoney(nb.transfer));
+    if (nb.reimb > 0) parts.push('do zwrotu ' + fmtMoney(nb.reimb));
+    if (parts.length) h += '<div class="note-s num">Poza budżetem w miesiącu: ' + parts.join(', ') + '.</div>';
+  }
+
   h += '<button type="button" class="primary" data-act="csv">' + ICON.down + 'Eksportuj CSV</button>';
   return h;
 }

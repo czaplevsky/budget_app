@@ -11,7 +11,7 @@ import { renderPlanSections } from './plans.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
 
-export const APP_VERSION = 'F2 · 2026-11';
+export const APP_VERSION = 'F5 · 2026-11';
 
 // ---- Chmura (synchronizacja) ----
 
@@ -139,7 +139,13 @@ export function renderSettings(ctx) {
   const baskets = data.baskets.slice().sort((a, b) => a.order - b.order);
   let h = '<h1 class="large">Ustawienia</h1>';
 
-  h += '<div class="sec first">Limity miesięczne</div><div class="card list">';
+  const kc = ctx.cash && ctx.cash.konto;
+  const kset = !!(kc && kc.set);
+  h += '<div class="sec first">Konto i karta</div><div class="card list">' +
+    '<button type="button" class="srow srowb" data-act="open-cash"><span class="nm">Konto i karta<small>saldo, dług karty, wypłata, zwroty</small></span>' +
+    '<span class="val num' + (kset && kc.balance < 0 ? ' neg' : '') + '">' + (kset ? fmtMoney(kc.balance) : 'nie ustawiono') + '</span></button></div>';
+
+  h += '<div class="sec">Limity miesięczne</div><div class="card list">';
   baskets.forEach((b) => {
     if (b.kind === 'extra' || b.deleted) return;
     if (b.kind === 'daily' || b.kind === 'fixed') {
