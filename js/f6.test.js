@@ -234,9 +234,17 @@ try {
     const p1 = startPrompt(TODAY);
     const p2 = monthPrompt(TODAY, [{ name: 'Dom "nowy"', hint: 'meble' }]);
     const sample = (p) => p.slice(p.indexOf('\n{\n'));
-    eq(parseStarter(sample(p1)).baskets.length, 3, 'wzor z instrukcji startowej przechodzi kontrole');
+    eq(parseStarter(sample(p1)).baskets.length, 2, 'wzor z instrukcji startowej przechodzi kontrole');
     eq(parseStarter(sample(p2)).entries[0].basket, 'Dom "nowy"', 'wzor z instrukcji miesiecznej tez, z nazwa koszyka uzytkownika');
-    eq(planStarter(parseStarter(sample(p1)), base({ baskets: [] }), OPTS).summary.savings[0].saved, 50000, 'wzor da sie wczytac');
+    eq(planStarter(parseStarter(sample(p1)), base({ baskets: [] }), OPTS).summary.savings[0].saved, 500, 'wzor da sie wczytac');
+  });
+
+  await group('F6: czy plan sie spina', () => {
+    const plan = (o) => planStarter(parseStarter(file(o)), base({}), OPTS).summary.month;
+    const o = { baskets: [{ name: 'Rachunki', type: 'stale', limit: 100 }, { name: 'Jedzenie', limit: 500 }, { name: 'Auto', type: 'planowane' }], payments: [{ name: 'Czynsz', amount: 300, basket: 'Rachunki', day: 1 }, { name: 'OC', amount: 1200, basket: 'Auto', day: 1, everyMonths: 12 }] };
+    eq(plan({ ...o, income: 800 }), { income: 80000, bills: 40000, daily: 50000, left: -10000 }, 'rachunki 300 + OC 100 + jedzenie 500 przy dochodzie 800: brakuje 100');
+    eq(plan(o).left, null, 'bez dochodu nie udajemy, ze sie spina');
+    eq(plan({ savings: [{ name: 'Rower' }] }), undefined, 'sam cel: bez podsumowania miesiaca');
   });
 
   // ---------- dwie osoby ----------

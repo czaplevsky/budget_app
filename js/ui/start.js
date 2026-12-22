@@ -26,13 +26,22 @@ function previewHtml(s) {
   m.payments.forEach((p) => { h += row(p.name, p.isNew ? 'nowa płatność' : 'płatność', fmtMoney(p.amount)); });
   m.savings.forEach((g) => { h += row(g.name, 'oszczędności' + (g.goal ? ', cel ' + fmtMoney(g.goal, { round: 'auto' }) : ''), g.saved == null ? 'bez zmian' : fmtMoney(g.saved)); });
   if (m.entries) h += row('Nowe wydatki: ' + m.entries, m.confirmed ? 'w tym zaplanowane rachunki: ' + m.confirmed : '', fmtMoney(m.entriesSum));
+  if (m.month) {
+    h += '<div class="flab">Miesiąc razem</div>';
+    if (m.month.income) h += row('Dochód', '', fmtMoney(m.month.income));
+    h += row('Rachunki', 'średnio na miesiąc', fmtMoney(m.month.bills)) + row('Koszyki na co dzień', '', fmtMoney(m.month.daily));
+    if (m.month.left != null && m.month.left >= 0) h += row('Zostaje', '', fmtMoney(m.month.left));
+    if (m.month.left != null && m.month.left < 0) {
+      h += '<div class="res err" role="status">Ten plan się nie spina: co miesiąc brakuje ' + esc(fmtMoney(-m.month.left)) + '. Wróć do czatu i napisz, z czego schodzicie, albo wczytaj świadomie.</div>';
+    }
+  }
   const notes = [];
   if (m.duplicates) notes.push('Pominięte, bo już są w appce: ' + m.duplicates + '.');
   if (m.future) notes.push('Pominięte z datą w przyszłości: ' + m.future + '.');
   if (m.removed.length) notes.push('Znikną puste koszyki startowe: ' + m.removed.join(', ') + '.');
   if (m.nothing) notes.push('Wszystko z tego pliku już jest w appce.');
   if (notes.length) h += '<div class="sub">' + esc(notes.join(' ')) + '</div>';
-  return h + (m.nothing ? '' : '<button type="button" class="btn pri block" data-act="st-apply" style="margin-top:8px"' + (s.busy ? ' disabled' : '') + '>Wczytaj do appki</button>') +
+  return h + (m.nothing ? '' : '<button type="button" class="btn pri block" data-act="st-apply" style="margin-top:8px"' + (s.busy ? ' disabled' : '') + '>' + (m.month && m.month.left < 0 ? 'Wczytaj mimo to' : 'Wczytaj do appki') + '</button>') +
     '<button type="button" class="btn sec2 block" data-act="st-cancel" style="margin-top:8px">' + (m.nothing ? 'Zamknij' : 'Anuluj') + '</button>';
 }
 

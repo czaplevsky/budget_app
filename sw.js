@@ -1,4 +1,4 @@
-const VERSION = 'koszyki-v2';
+const VERSION = 'koszyki-v3';
 
 const ASSETS = [
   './',

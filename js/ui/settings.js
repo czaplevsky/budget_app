@@ -11,7 +11,7 @@ import { startPanelHtml } from './start.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
 
-export const APP_VERSION = 'F6 · 2026-12';
+export const APP_VERSION = 'F6.1 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 

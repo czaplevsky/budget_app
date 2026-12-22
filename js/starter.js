@@ -95,6 +95,7 @@ export function parseStarter(text) {
     return s || 'konto';
   };
 
+  out.income = money(raw, 'income', (m) => errors.push('Dochód: ' + m), 'kwota');
   const names = new Set();
   each('baskets', 'Koszyk', (r, bad) => {
     const name = nameOf(r, bad, names);
@@ -218,6 +219,17 @@ export function planStarter(p, data, opts) {
     summary.savings.push({ name: rec.name, goal: rec.goal || null, saved: old ? null : rec.saved, isNew: !old });
   }
 
+  // czy plan z pliku się spina: rachunki w przeliczeniu na miesiąc + limity na co dzień wobec dochodu
+  if (p.baskets.length) {
+    const bills = p.baskets.reduce((s, b) => {
+      if (b.kind === 'daily') return s;
+      const avg = monthlyAverage(p.payments, b.name);
+      return s + (b.kind === 'fixed' ? Math.max(b.limit || 0, avg) : avg);
+    }, 0);
+    const daily = p.baskets.reduce((s, b) => (b.kind === 'daily' ? s + (b.limit || 0) : s), 0);
+    summary.month = { income: p.income || null, bills, daily, left: p.income ? p.income - bills - daily : null };
+  }
+
   // nietknięte koszyki z listy startowej, których plik nie używa, znikają
   if (p.baskets.length) {
     const wanted = new Set([...p.baskets, ...p.savings].map((x) => normName(x.name))
@@ -323,53 +335,65 @@ const FORMAT_HEAD = `Na końcu oddaj JEDEN blok kodu JSON, bez komentarzy w śro
 Źródło ("source") to dokładnie jedno z: "konto" (przelew, BLIK, karta debetowa), "karta kredytowa", "revolut", "gotowka".`;
 
 export function startPrompt(today) {
-  return `Pomóż mi ułożyć domowy budżet do aplikacji Koszyki. Dziś jest ${today}. Rozmawiaj po polsku, prosto. Zadawaj JEDNO pytanie naraz i czekaj na odpowiedź.
+  return `Pomóż mi ułożyć domowy budżet do aplikacji Koszyki. Dziś jest ${today}. Rozmawiaj po polsku, prosto i na „Ty”.
 
-Koszyk to grupa wydatków z miesięcznym limitem, np. Spożywcze 800 zł. Rachunki, które trzeba zapłacić, są osobno. Oszczędności też są osobno i nie wchodzą do limitów.
+Koszyk to grupa wydatków z miesięcznym limitem. Rachunki, które trzeba zapłacić, są osobno. Oszczędności też są osobno.
+
+NAJWAŻNIEJSZE ZASADY
+1. Zadawaj JEDNO pytanie naraz i czekaj na odpowiedź.
+2. Niczego nie zgaduj. Każda nazwa koszyka i każda kwota musi pochodzić ode mnie albo z mojego wyciągu. Gdy czegoś nie wiesz, zapytaj. Gdy ja nie wiem, zaproponuj kwotę, powiedz, że to Twoja propozycja, i poczekaj na zgodę.
+3. Gdy napiszę dużo naraz, wypisz krótko, co z tego rozumiesz, i dopytaj o pierwszą brakującą rzecz. Długa wiadomość nie zwalnia Cię z reszty pytań.
+4. JSON dajesz dopiero po KROKU 5, gdy napiszę „zgadza się”. Nie wcześniej, nawet jeśli wydaje Ci się, że wiesz już wszystko.
+5. Nie oceniaj moich wydatków i nie doradzaj inwestycji. Decyzje są moje.
 
 KROK 1. DANE
-Zapytaj, czy mam wyciągi z banku z ostatnich 3–6 miesięcy (CSV, Excel albo PDF, ze wszystkich kont i z karty kredytowej). Zanim je wkleję, przypomnij mi, żebym usunęła lub usunął imię, nazwisko, adres i numery kont.
-Jeśli nie mam wyciągów, przejdź do kroku 3 i pytaj o kwoty, które pamiętam.
+Zapytaj, czy mam wyciągi z banku z ostatnich 3–6 miesięcy (CSV, Excel albo PDF, ze wszystkich kont i z karty kredytowej). Zanim je wkleję, przypomnij mi o usunięciu nazwiska, adresu i numerów kont. Bez wyciągów pomiń KROK 2 i pytaj o kwoty z pamięci.
 
 KROK 2. LICZENIE (tylko z wyciągami)
-Weź pełne miesiące, niepełne pomiń. Przypisz każdą transakcję do grupy i pokaż tabelę: grupa, kwota w każdym miesiącu, średnia.
-Sprawdź arytmetykę: suma grup w miesiącu musi równać się sumie wydatków z wyciągu w tym miesiącu. Pokaż obie liczby. Jeśli się różnią, znajdź błąd, zanim pójdziesz dalej.
-Jednorazowe duże wydatki (wyjazd, wesele, sprzęt) pokaż osobno, żeby nie zawyżały średniej.
+Weź pełne miesiące, niepełne pomiń. Przypisz każdą transakcję do grupy i pokaż tabelę: grupa, kwota w każdym miesiącu, średnia. Suma grup w miesiącu musi równać się sumie wydatków z wyciągu w tym miesiącu. Pokaż obie liczby, a gdy się różnią, znajdź błąd. Jednorazowe duże wydatki (wyjazd, sprzęt) pokaż osobno, żeby nie zawyżały średniej.
 
 ${RULES}
 
-KROK 3. ROZMOWA
+KROK 3. DOCHÓD I RACHUNKI
 Zapytaj po kolei o:
-1. miesięczny dochód na rękę i dzień wypłaty,
-2. stałe rachunki: nazwa, kwota, dzień miesiąca, co ile miesięcy (czynsz, rata, prąd, telefon, abonamenty, ubezpieczenie raz w roku),
-3. koszyki na co dzień: zaproponuj 4–8 na podstawie danych i zapytaj, co zmienić,
-4. limit każdego koszyka: pokaż średnią i zapytaj, czy zostawić, czy zejść niżej,
-5. cele oszczędzania: nazwa, ile potrzeba, ile już odłożone.
-Nie oceniaj moich wydatków i nie doradzaj inwestycji. Limity ustalam ja.
+1. dochód na rękę w miesiącu i dzień, w którym przychodzi. Jeśli jest nieregularny, zapytaj o najsłabszy zwykły miesiąc i licz budżet od niego,
+2. stałe rachunki: nazwa, kwota, dzień miesiąca, co ile miesięcy i czym płacę (konto, karta kredytowa, gotówka),
+3. rzeczy, o których łatwo zapomnieć: ubezpieczenie, telefon, abonamenty, przegląd auta, podatki.
 
-KROK 4. KONTROLA
-Pokaż tabelę: dochód − rachunki (przeliczone na miesiąc) − limity koszyków = ile zostaje. Jeśli wychodzi minus, powiedz to wprost i zapytaj, gdzie ciąć. Poczekaj, aż napiszę, że się zgadza.
+KROK 4. KOSZYKI NA CO DZIEŃ
+1. Zapytaj, na co wydaję pieniądze poza rachunkami. Jeśli mam wyciągi, pokaż grupy z KROKU 2 i zapytaj, które zostawić, połączyć albo nazwać inaczej.
+2. Potem przejdź koszyk po koszyku, po JEDNEJ wiadomości na koszyk. Zapytaj w niej naraz: jak ma się nazywać, co do niego wrzucam, ile teraz na to idzie i jaki ma mieć limit. Tego, co już wiesz, nie pytaj drugi raz. Limit na weekend dodaj tylko, jeśli sam o niego poproszę.
+3. Nie dodawaj koszyków, o których nie mówiłem ani nie mówiłam. Jeśli Twoim zdaniem czegoś brakuje (np. jedzenie, transport, ubrania, zdrowie), zapytaj o to.
+4. Na koniec zapytaj o cele oszczędzania: na co, ile potrzeba, ile już odłożone. Brak celu też jest w porządku.
 
-KROK 5. WYNIK
+KROK 5. KONTROLA
+Pokaż wszystko w jednej tabeli: pozycja, kwota, skąd ją masz (ode mnie, z wyciągu, Twoja propozycja, na którą się zgadzam). Pod spodem policz:
+dochód − rachunki w przeliczeniu na miesiąc − limity koszyków = ile zostaje.
+Jeśli wychodzi minus, zatrzymaj się. Napisz wprost, ile brakuje, i zapytaj, co z tym robimy: niższe limity, rachunek, który może poczekać, czy zostawiamy tak świadomie. Po każdej zmianie pokaż działanie jeszcze raz.
+Zapytaj: „Zgadza się?” i czekaj.
+
+KROK 6. WYNIK
 ${FORMAT_HEAD}
-Rodzaj koszyka ("type"): "codzienny" (limit na zakupy), "stale" (rachunki; limit to średnia miesięczna), "planowane" (duża płatność co jakiś czas, limit bierze się z płatności). Rachunki dawaj tylko do koszyków "stale" albo "planowane".
-"hint" to krótka podpowiedź, co wrzucać do koszyka. "weekendLimit", "goal" i "saved" są opcjonalne.
-Płatność powtarzalna ma "day", "everyMonths" i "firstMonth" (najbliższy miesiąc płatności). Jednorazowa zamiast nich ma "date".
-Nie wpisuj historii wydatków, tylko plan. Wzór:
+- "income": mój miesięczny dochód, od którego liczyliśmy.
+- "type" koszyka: "codzienny" (limit na zakupy), "stale" (rachunki; limit to średnia miesięczna) albo "planowane" (duża płatność co jakiś czas; limit bierze się z płatności). Rachunki dawaj tylko do koszyków "stale" albo "planowane".
+- "hint": co wrzucam do koszyka, moimi słowami. "weekendLimit", "goal" i "saved" są opcjonalne, pomiń je, gdy o nich nie rozmawialiśmy.
+- Płatność powtarzalna ma "day", "everyMonths" i "firstMonth" (najbliższy miesiąc płatności). Jednorazowa ma zamiast nich "date".
+- Nie wpisuj historii wydatków, tylko plan.
+Wzór pokazuje sam kształt. Nie przepisuj z niego nazw ani kwot:
 
 {
   "app": "koszyki-start",
   "schema": 1,
+  "income": 100,
   "baskets": [
-    { "name": "Stałe", "type": "stale", "limit": 1500, "hint": "czynsz, prąd, telefon" },
-    { "name": "Spożywcze", "type": "codzienny", "limit": 800, "hint": "zakupy do domu" },
-    { "name": "Jedzenie na mieście", "type": "codzienny", "limit": 300, "weekendLimit": 80 }
+    { "name": "NAZWA KOSZYKA NA RACHUNKI", "type": "stale", "limit": 10, "hint": "CO TU WPADA" },
+    { "name": "NAZWA KOSZYKA ODE MNIE", "type": "codzienny", "limit": 20, "hint": "CO TU WPADA" }
   ],
   "payments": [
-    { "name": "Czynsz", "amount": 1200, "basket": "Stałe", "source": "konto", "day": 10, "everyMonths": 1, "firstMonth": "${shiftMonth(monthOf(today), 1)}" }
+    { "name": "NAZWA RACHUNKU", "amount": 10, "basket": "NAZWA KOSZYKA NA RACHUNKI", "source": "konto", "day": 10, "everyMonths": 1, "firstMonth": "${shiftMonth(monthOf(today), 1)}" }
   ],
   "savings": [
-    { "name": "Wakacje", "goal": 3000, "saved": 500 }
+    { "name": "NAZWA CELU", "goal": 50, "saved": 5 }
   ]
 }`;
 }
