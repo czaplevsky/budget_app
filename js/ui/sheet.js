@@ -35,6 +35,7 @@ export function openSheet(ctx, init) {
     note: '',
     refund: false,
     reimb: false,
+    saving: init.saving || null, // przelew: na który cel oszczędzania
     occId: null,
     occLock: false,     // potwierdzenie płatności planowanej: rodzaj wpisu zablokowany na Wydatek
     prevSource: null,   // źródło wydatku zapamiętane przy przełączeniu na inny rodzaj
@@ -54,6 +55,7 @@ export function openSheet(ctx, init) {
     f.note = e.note || '';
     f.refund = k === 'expense' && !!e.isRefund;
     f.reimb = k === 'expense' && !!e.reimb;
+    f.saving = k === 'transfer' && e.saving ? e.saving : null;
     f.occId = e.occId || null;
     f.occLock = !!e.occId;
     f.original = Object.assign({}, e);
@@ -67,6 +69,7 @@ export function openSheet(ctx, init) {
     f.occLock = true;
     f.date = o.date <= ctx.today ? o.date : ctx.today;
   }
+  if (init.saving) { f.kind = 'transfer'; f.basket = null; f.source = 'konto'; }
   ctx.ui.sheet = f;
   renderSheet(ctx);
   $('scrim').classList.add('on');
@@ -160,6 +163,14 @@ export function renderSheet(ctx) {
     }
   } else {
     h += '<div class="hintk">' + esc(KIND_HINT[f.kind]) + '</div>';
+    if (f.kind === 'transfer') {
+      const goals = ctx.data.baskets.filter((b) => b.kind === 'outside' && (!b.deleted || b.id === f.saving)).sort((a, b) => a.order - b.order);
+      if (goals.length) {
+        h += '<div class="flab">Na który cel? (opcjonalnie)</div><div class="bgrid">' + goals.map((b) =>
+          '<button type="button" class="bk out2' + (f.saving === b.id ? ' on' : '') + '" data-act="sheet-saving" data-id="' + esc(b.id) + '">' + esc(b.name) + '</button>'
+        ).join('') + '</div>';
+      }
+    }
   }
 
   h += '<div class="opts"><button type="button" class="dchip" data-act="sheet-datechip">' + ICON.cal + esc(dateLabel(ctx, f.date)) + '</button>' +
@@ -208,7 +219,7 @@ function updateAmt(ctx) {
 
 // Migawka wpisu do "Cofnij" po edycji: jawne kind/reimb, bo saveEntry scala pola z wpisem już zapisanym.
 function undoSnapshot(base) {
-  return Object.assign({}, base, { kind: base.kind || 'expense', reimb: !!base.reimb });
+  return Object.assign({}, base, { kind: base.kind || 'expense', reimb: !!base.reimb, saving: base.saving || '' });
 }
 
 export const actions = {
@@ -231,6 +242,7 @@ export const actions = {
     f.basket = null;
     f.refund = false;
     f.reimb = false;
+    f.saving = null;
     f.occId = null;
     if (k === 'expense') f.source = f.prevSource || defaultSource(ctx);
     else f.source = 'konto'; // Spłata karty i Przelew: Konto na stałe; Wpływ: Konto domyślnie
@@ -241,6 +253,12 @@ export const actions = {
     if (!f || f.kind !== 'expense') return;
     if (f.basket !== el.dataset.id) f.occId = f.id ? f.occId : null;
     f.basket = el.dataset.id;
+    renderSheet(ctx);
+  },
+  'sheet-saving'(el, ctx) {
+    const f = ctx.ui.sheet;
+    if (!f || f.kind !== 'transfer') return;
+    f.saving = f.saving === el.dataset.id ? null : el.dataset.id;
     renderSheet(ctx);
   },
   'sheet-key'(el, ctx) {
@@ -332,6 +350,9 @@ export const actions = {
       if (isExp && f.reimb) entry.reimb = true;
       else if (base && base.reimb) entry.reimb = false;
       else delete entry.reimb;
+      // cel oszczędzania: pusty napis czyści wcześniejszy wybór (saveEntry scala pola)
+      if (kind === 'transfer') entry.saving = f.saving || '';
+      else delete entry.saving;
       if (isExp && f.occId) entry.occId = f.occId; else delete entry.occId;
       const occ = isExp && !base && f.occId ? findOcc(ctx, f.occId) : null;
       const saved = await saveEntry(entry);

@@ -114,7 +114,7 @@ function makeServer(secret, maxPage) {
         pullLog.push({ since: body.p_since, cursor, n: page.length });
         return {
           status: 200,
-          json: JSON.parse(JSON.stringify({ recs: page.map((r) => ({ k: r.k, id: r.id, d: r.d })), cursor, more: all.length > lim })),
+          json: JSON.parse(JSON.stringify({ recs: page.map((r) => ({ k: r.k, id: r.id, d: r.d })), cursor, more: all.length > lim, owner: 1 })),
         };
       }
       return { status: 404, json: null };
@@ -184,7 +184,7 @@ try {
       const all = await D.collectChanges(null);
       const count = (k) => all.recs.filter((r) => r.k === k).length;
       eq({ b: count('basket'), e: count('entry'), s: count('schedule'), o: count('occ'), t: count('setting') },
-        { b: 9, e: 2, s: 1, o: 1, t: 1 }, 'collectChanges(null): wszystkie 5 magazynow (wpis deleted tez)');
+        { b: 5, e: 2, s: 1, o: 1, t: 1 }, 'collectChanges(null): wszystkie 5 magazynow (wpis deleted tez)');
       eq(all.recs.every((r) => Object.keys(r).sort().join() === 'd,id,k,u'), true, 'koperta ma dokladnie pola k,id,u,d');
       eq(all.recs.find((r) => r.k === 'entry' && r.id === e1.id).d.note, 'jeden', 'entry: d = caly rekord');
       eq(all.recs.find((r) => r.k === 'entry' && r.id === e2.id).d.deleted, true, 'entry deleted w kopercie');
@@ -194,7 +194,7 @@ try {
       const set = all.recs.find((r) => r.k === 'setting');
       eq([set.id, set.d.key, set.d.value, set.d.updatedAt === set.u], ['wakacjeBalance', 'wakacjeBalance', 7000, true], 'setting: {key,value,updatedAt}');
       eq(all.recs.some((r) => r.k === 'setting' && (r.id === 'lastSource' || r.id === 'lastBackupAt' || r.id.startsWith('sync.'))), false, 'klucze lokalne nie wychodza');
-      eq(all.recs.filter((r) => r.k === 'basket' && r.u === EPOCH).length, 8, 'domyslne koszyki maja u z epoki (poza zmienionym)');
+      eq(all.recs.filter((r) => r.k === 'basket' && r.u === EPOCH).length, 4, 'domyslne koszyki maja u z epoki (poza zmienionym)');
       const us = all.recs.map((r) => tm(r.u));
       eq(us.every((t, i) => i === 0 || us[i - 1] <= t), true, 'posortowane rosnaco po u');
       eq(all.maxU, all.recs[all.recs.length - 1].u, 'maxU = najwieksze u');
@@ -330,7 +330,7 @@ try {
     await on('A', async () => {
       eA = await D.saveEntry(ent({ note: 'z A' }));
       const r = await S.connect(cA, SECRET);
-      eq([r.ok, r.pushed], [true, 10], 'A: connect -> pelny sync wyslal 9 koszykow + wpis');
+      eq([r.ok, r.pushed], [true, 6], 'A: connect -> pelny sync wyslal 5 koszykow + wpis');
       eq(S.isConfigured(), true, 'A: sekret zapisany');
     });
     await on('B', async () => {
@@ -591,8 +591,8 @@ try {
       eq(await D.getMeta('watermark'), EPOCH, 'watermark po udanej paczce = jej maxU');
       netHook = null;
       const r2 = await S.syncNow(ctx);
-      eq([r2.ok, r2.pushed], [true, 59], 'ponowienie: dosyla brakujace 59 (nic nie pominiete)');
-      eq(srv.size(), 459, 'serwer ma wszystkie 459 rekordow (9 koszykow + 450 wpisow)');
+      eq([r2.ok, r2.pushed], [true, 55], 'ponowienie: dosyla brakujace 55 (nic nie pominiete)');
+      eq(srv.size(), 455, 'serwer ma wszystkie 455 rekordow (5 koszykow + 450 wpisow)');
       eq(srv.pullLog.length >= 1, true, 'atrapa obsluzyla pull');
       eq((srv.calls.filter((c) => c.rpc === 'koszyki_push' && c.n !== null).every((c) => c.n <= 400)), true, 'zadna paczka nie przekracza 400');
     });
@@ -680,7 +680,7 @@ try {
       Object.assign(ids, { rp: rp.id, inc: inc.id, tr: tr.id, rb: rb.id });
       for (const [k, v] of Object.entries(settings)) await D.setSetting(k, v);
       const r = await S.connect(cA, SECRET);
-      eq([r.ok, r.pushed], [true, 9 + 4 + Object.keys(settings).length], 'F5 A: pelny sync wyslal koszyki, 4 wpisy nowych rodzajow i ustawienia');
+      eq([r.ok, r.pushed], [true, 5 + 4 + Object.keys(settings).length], 'F5 A: pelny sync wyslal koszyki, 4 wpisy nowych rodzajow i ustawienia');
       const sv = srv.get('entry', rp.id).d;
       eq([sv.kind, sv.basket, sv.source, sv.isRefund], ['cardRepay', '', 'konto', false], 'serwer: pelny obiekt cardRepay (kind, pusty basket) bez filtrowania pol');
       eq([srv.get('entry', rb.id).d.reimb, srv.get('entry', inc.id).d.source], [true, 'gotowka'], 'serwer: reimb i zrodlo income');

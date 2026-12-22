@@ -3,7 +3,7 @@
 // Bez hasła (sekretu) nic nie robi i nie dotyka sieci. Błędy nie wychodzą poza syncNow.
 // Szczegóły: CONTRACT-sync.md. Klucz poniżej jest publiczny (publishable), zaprojektowany do trzymania w kodzie strony;
 // prawdziwą ochroną jest hasło (sekret) wpisywane na urządzeniu.
-import { collectChanges, applyRemote, getMeta, setMeta, setChangeListener, setSetting } from './db.js';
+import { loadAll, collectChanges, applyRemote, getMeta, setMeta, setChangeListener, setSetting } from './db.js';
 
 export const SYNC_URL = 'https://vuwhnbvegxfxjgxjkdur.supabase.co';
 export const SYNC_KEY = 'sb_publishable_KEwK7EO8ntZuV3LRSo1ZDw_yGFIA5_h';
@@ -150,7 +150,9 @@ function parsePage(json) {
     throw new SyncError('server', 'Chmura zwróciła nieoczekiwaną odpowiedź');
   }
   const cursor = typeof json.cursor === 'string' && json.cursor ? json.cursor : null;
-  return { recs: json.recs, cursor, more: json.more === true };
+  // owner: czyje dane oddaje chmura (baza sprzed wersji 2 tego pola nie ma)
+  const owner = Number.isInteger(json.owner) ? json.owner : null;
+  return { recs: json.recs, cursor, more: json.more === true, owner };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +166,22 @@ function overlapSince(cursor) {
   return new Date(t - OVERLAP_MS).toISOString();
 }
 
+const OWNER_MSG = 'To hasło innej osoby niż dane na tym telefonie';
+
+/** Dane na telefonie należą do jednej osoby. Hasło innej = stop, zanim cokolwiek wejdzie albo wyjdzie. */
+async function checkOwner(owner) {
+  if (owner === null) return;
+  const known = await getMeta('owner');
+  if (known === null) await setMeta('owner', owner);
+  else if (known !== owner) throw new SyncError('owner', OWNER_MSG);
+}
+
+/** Czy na telefonie są już czyjeś dane (wpisy, płatności albo ustawione limity). */
+async function hasLocalData() {
+  const d = await loadAll();
+  return d.entries.length > 0 || d.schedules.length > 0 || d.baskets.some((b) => b.limit > 0 || b.saved > 0);
+}
+
 async function runCycle(ctx) {
   const secret = getSecret();
   if (!secret) return { ok: true, pulled: 0, pushed: 0 };
@@ -175,6 +193,7 @@ async function runCycle(ctx) {
   let since = cursor ? overlapSince(cursor) : null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const res = parsePage(await rpc('koszyki_pull', { p_secret: secret, p_since: since, p_limit: PULL_LIMIT }));
+    await checkOwner(res.owner);
     const r = await applyRemote(res.recs);
     pulled += r.applied;
     if (res.cursor) await setMeta('cursor', res.cursor);
@@ -230,7 +249,7 @@ async function runWithRepeats(ctx) {
       const message = err instanceof SyncError ? err.message : 'Błąd synchronizacji';
       state.lastError = message;
       state.errorKind = kind;
-      if (kind === 'auth') state.authBlocked = true;
+      if (kind === 'auth' || kind === 'owner') state.authBlocked = true;
       result = { ok: false, pulled: 0, pushed: 0, error: message, kind };
     }
     total = {
@@ -331,12 +350,21 @@ export async function initSync(ctx) {
 // Połączenie / rozłączenie
 // ---------------------------------------------------------------------------
 
-export async function connect(ctx, secret) {
+/**
+ * opts.allowMix: użytkownik potwierdził połączenie danych z telefonu z danymi z chmury.
+ * Błędy kind: 'owner' = hasło innej osoby niż dane na telefonie, 'mix' = potrzebne potwierdzenie.
+ */
+export async function connect(ctx, secret, opts) {
   const s = typeof secret === 'string' ? secret.trim() : '';
   if (!s) return { ok: false, pulled: 0, pushed: 0, error: 'Wpisz hasło', kind: 'auth' };
   // 1) próbny pull (limit 1): sprawdza hasło i dostępność, niczego nie zapisuje
   try {
-    parsePage(await rpc('koszyki_pull', { p_secret: s, p_since: null, p_limit: 1 }));
+    const probe = parsePage(await rpc('koszyki_pull', { p_secret: s, p_since: null, p_limit: 1 }));
+    const known = await getMeta('owner');
+    if (known !== null && probe.owner !== null && known !== probe.owner) throw new SyncError('owner', OWNER_MSG);
+    if (known === null && probe.recs.length > 0 && !(opts && opts.allowMix) && await hasLocalData()) {
+      throw new SyncError('mix', 'Na telefonie i w chmurze są już dane');
+    }
   } catch (err) {
     const kind = err instanceof SyncError ? err.kind : 'server';
     const message = err instanceof SyncError ? err.message : 'Błąd synchronizacji';
@@ -351,7 +379,8 @@ export async function connect(ctx, secret) {
   return syncNow(ctx);
 }
 
-/** Usuwa sekret i metadane synchronizacji (ponowne połączenie wyśle wszystko od nowa). Dane lokalne zostają. */
+/** Usuwa sekret i metadane synchronizacji (ponowne połączenie wyśle wszystko od nowa). Dane lokalne zostają,
+ *  dlatego zostaje też 'owner': hasło innej osoby dalej nie przejdzie. */
 export function disconnect() {
   storeSecret(null);
   cancelScheduled();
@@ -368,8 +397,8 @@ export function disconnect() {
     .catch(() => {});
 }
 
-export async function restoreFromCloud(ctx, secret) {
-  const r = await connect(ctx, secret);
+export async function restoreFromCloud(ctx, secret, opts) {
+  const r = await connect(ctx, secret, opts);
   if (!r.ok) return { ok: false, pulled: r.pulled || 0, error: r.error, kind: r.kind };
   if (r.pulled > 0) {
     try { await setSetting('onboarded', true); } catch { /* ekran powitalny i tak się odświeży */ }

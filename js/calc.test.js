@@ -650,7 +650,7 @@ group('koszyk extra w monthState', () => {
   const md = C.monthState('2026-11', dDel, TODAY);
   eq(!!getB(md, 'old'), true, 'deleted z wpisem: w baskets');
   eq(md.totals.daily.spent, 5000, 'deleted z wpisem: w daily.spent');
-  eq(md.totals.daily.limit, 120000, 'deleted z wpisem: limit koszyka dalej w sumie');
+  eq(md.totals.daily.limit, 100000, 'deleted z wpisem: wydatek w sumie, limit juz nie (F6, jak extra poza zakresem)');
   const dDel2 = data({ baskets: [a, bk('old', 'daily', 20000, { deleted: true })] });
   eq(getB(C.monthState('2026-11', dDel2, TODAY), 'old'), undefined, 'deleted bez wpisow: brak');
   const dDelX = data({ baskets: [a, fx({ deleted: true })] });

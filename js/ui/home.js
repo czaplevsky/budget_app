@@ -1,4 +1,4 @@
-// Ekran "Koszyki": hero, do zapłaty, do potwierdzenia, kafelki, Wyjazdy, baner kopii.
+// Ekran "Koszyki": hero, do zapłaty, do potwierdzenia, kafelki, oszczędności, baner kopii.
 import { fmtMoney, monthName, monthNameGen } from '../format.js';
 import { esc, ICON, plural, dm, pct, statusCls, isPlan, ringHtml, SRC_SHORT } from './util.js';
 import { backupNow } from './backup.js';
@@ -151,9 +151,9 @@ export function renderHome(ctx) {
     }
   });
   h += '<div class="pay num">' + (t.toPay > 0
-    ? '<div class="pl1"><span>Stałe i catering do zapłaty</span><b>' + fmtMoney(t.toPay) + '</b></div>' +
+    ? '<div class="pl1"><span>Rachunki do zapłaty</span><b>' + fmtMoney(t.toPay) + '</b></div>' +
       '<div class="pl2">' + parts.join(' · ') + '</div>'
-    : '<div class="pl2">Stałe i catering na ten miesiąc zapłacone.</div>') + '</div>';
+    : '<div class="pl2">' + (ms.baskets.some((b) => isPlan(b) && (b.occurrences || []).length) ? 'Rachunki na ten miesiąc zapłacone.' : 'Brak rachunków zaplanowanych na ten miesiąc.') + '</div>') + '</div>';
 
   h += cashHtml(ctx);
 
@@ -161,17 +161,21 @@ export function renderHome(ctx) {
 
   // kafelki
   h += '<div class="sec first">Koszyki</div><div class="tiles">' +
-    ms.baskets.filter((b) => b.kind !== 'outside').map((b) => tileHtml(b, ms, data)).join('') + '</div>';
+    ms.baskets.filter((b) => b.kind !== 'outside').map((b) => tileHtml(b, ms, data)).join('') +
+    '<button type="button" class="tile addt" data-act="xb-add" data-k="daily">' + ICON.plus + '<span>Dodaj koszyk</span></button></div>';
 
-  // wyjazdy
+  // oszczędności
+  h += '<div class="sec">Oszczędności</div>';
   ms.baskets.filter((b) => b.kind === 'outside').forEach((b) => {
-    const w = t.wakacje;
+    const s = b.saving;
     h += '<button type="button" class="out num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
       '<div class="nm">' + esc(b.name) + '</div>' +
-      '<div class="m"><span>wydane <b>' + fmtMoney(b.spent) + '</b></span>' +
-      '<span>saldo celu <b>' + (w ? fmtMoney(w.balance) : 'nie ustawiono') + '</b></span></div>' +
-      '<div class="nt">Poza limitami miesiąca, schodzi z celu Wakacje.</div></button>';
+      '<div class="m"><span>odłożone <b>' + (s.balance == null ? 'nie ustawiono' : fmtMoney(s.balance)) + '</b></span>' +
+      (s.goal ? '<span>cel <b>' + fmtMoney(s.goal, { round: 'auto' }) + '</b></span>' : '') + '</div>' +
+      (s.goal && s.balance != null ? '<div class="meter sv"><i style="width:' + pct(s.balance, s.goal) + '%"></i></div>' : '') +
+      '<div class="nt">w tym miesiącu: wpłacone ' + fmtMoney(b.deposited) + ', wydane ' + fmtMoney(b.spent) + '</div></button>';
   });
+  h += '<button type="button" class="out addr" data-act="xb-add" data-k="outside">' + ICON.plus + '<span>Dodaj cel oszczędzania</span></button>';
 
   return h;
 }

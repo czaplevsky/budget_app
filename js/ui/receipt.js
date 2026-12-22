@@ -109,7 +109,7 @@ function schema(basketIds) {
       properties: {
         amount: { type: ['number', 'null'], description: 'Kwota faktycznie zapłacona w PLN (suma do zapłaty po rabatach), np. 24.99' },
         date: { type: ['string', 'null'], description: 'Data zakupu YYYY-MM-DD albo null' },
-        merchant: { type: ['string', 'null'], description: 'Krótka nazwa sklepu / usługi, np. Biedronka, Allegro, Orlen' },
+        merchant: { type: ['string', 'null'], description: 'Krótka nazwa sklepu / usługi, np. Biedronka, Allegro' },
         basket: { type: 'string', enum: basketIds.concat(['']), description: 'id koszyka albo pusty, gdy nie wiadomo' },
         is_refund: { type: 'boolean', description: 'true tylko gdy to zwrot pieniędzy' },
         confidence: { type: 'string', enum: ['high', 'medium', 'low'] },

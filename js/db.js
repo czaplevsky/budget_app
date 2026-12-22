@@ -31,16 +31,13 @@ const KIND_LABELS = {
 
 const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
 
+// Neutralny start nowej bazy. Id muszą zostać: odtworzenie z chmury trafia w te same rekordy zamiast je dublować.
 const DEFAULT_BASKETS = [
   { id: 'stale', name: 'Stałe', kind: 'fixed', order: 1 },
-  { id: 'catering', name: 'Catering', kind: 'planned', order: 2 },
   { id: 'spozywcze', name: 'Spożywcze', kind: 'daily', order: 3 },
   { id: 'miasto', name: 'Jedzenie na mieście', kind: 'daily', order: 4 },
-  { id: 'ciuchy', name: 'Ciuchy / zakupy / dom', kind: 'daily', order: 5 },
-  { id: 'sport', name: 'Wspinanie / sport', kind: 'daily', order: 6 },
   { id: 'transport', name: 'Transport', kind: 'daily', order: 7 },
   { id: 'reszta', name: 'Reszta', kind: 'daily', order: 8 },
-  { id: 'wyjazdy', name: 'Wyjazdy (z celu Wakacje)', kind: 'outside', order: 9 },
 ].map((b) => ({ ...b, limit: 0, updatedAt: EPOCH_ISO }));
 
 // ---------------------------------------------------------------------------
@@ -318,6 +315,8 @@ export async function saveEntry(partial) {
   merged.isRefund = Boolean(merged.isRefund);
   merged.deleted = Boolean(merged.deleted);
   merged.note = typeof merged.note === 'string' ? merged.note.trim() : '';
+  // odłożenie na cel: tylko przelew własny może wskazywać koszyk oszczędności
+  if (entryKindOf(merged) !== 'transfer' || typeof merged.saving !== 'string' || !merged.saving) delete merged.saving;
   if (merged.occId === undefined || merged.occId === null || merged.occId === '') delete merged.occId;
 
   // Rodzaj wpisu (F5). Potwierdzenia płatności (occId) nie da się przerobić na inny rodzaj.
@@ -479,6 +478,11 @@ export async function saveBasket(b) {
       && (!Number.isInteger(b.weekendLimit) || b.weekendLimit < 0)) {
     throw new Error('Limit weekendu musi być liczbą całkowitą (w groszach), nie mniejszą od zera.');
   }
+  for (const k of ['goal', 'saved']) {
+    if (b[k] !== undefined && b[k] !== null && (!Number.isInteger(b[k]) || b[k] < 0)) {
+      throw new Error('Kwota oszczędności musi być liczbą całkowitą (w groszach), nie mniejszą od zera.');
+    }
+  }
   const db = await openDb();
   const tx = db.transaction('baskets', 'readwrite');
   const done = txDone(tx);
@@ -487,10 +491,36 @@ export async function saveBasket(b) {
   const existing = await req(store.get(b.id));
   const record = { ...(existing || {}), ...b, updatedAt: nowIso() };
   if (record.weekendLimit === undefined || record.weekendLimit === null) delete record.weekendLimit;
+  if (record.goal === undefined || record.goal === null) delete record.goal;
   store.put(record);
   await done;
   notifyChange();
   return record;
+}
+
+/** Koszyk z listy startowej, którego nikt jeszcze nie zmienił (sam wygląd rekordu; wpisy i płatności sprawdza wywołujący). */
+export function isPristineBasket(b) {
+  return DEFAULT_BASKETS.some((d) => d.id === b.id) && b.updatedAt === EPOCH_ISO && !b.limit && !b.deleted;
+}
+
+/** Zapis wielu rekordów naraz (plik z AI): wszystko albo nic. Rekordy są już sprawdzone przez starter.js. */
+export async function saveMany({ baskets = [], schedules = [], entries = [] }) {
+  for (const e of entries) validateEntryShape(e);
+  const db = await openDb();
+  const tx = db.transaction(['baskets', 'schedules', 'entries'], 'readwrite');
+  const done = txDone(tx);
+  done.catch(() => {});
+  try {
+    for (const [name, list] of [['baskets', baskets], ['schedules', schedules], ['entries', entries]]) {
+      const store = tx.objectStore(name);
+      for (const r of list) store.put({ ...r, updatedAt: nowIso() });
+    }
+  } catch (err) {
+    try { tx.abort(); } catch { /* transakcja mogła już się zakończyć */ }
+    throw err;
+  }
+  await done;
+  if (baskets.length + schedules.length + entries.length > 0) notifyChange();
 }
 
 export async function saveSchedule(s) {
@@ -813,7 +843,7 @@ export async function exportCsv() {
     lines.push([
       e.date,
       String(e.date).slice(0, 7),
-      csvField(e.basket ? (names.get(e.basket) ?? e.basket) : ''),
+      csvField(e.basket || e.saving ? (names.get(e.basket || e.saving) ?? (e.basket || e.saving)) : ''),
       csvAmount(e.amount, negative),
       e.isRefund ? 'tak' : 'nie',
       csvField(SOURCE_LABELS[e.source] ?? e.source),

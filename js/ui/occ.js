@@ -23,7 +23,7 @@ export function maybeAskNext(ctx, occ, paidDate) {
     source: occ.source,
     nextAfterDays: occ.nextAfterDays,
     date: addDays(paidDate, occ.nextAfterDays),
-    title: occ.basket === 'catering' ? 'Następna płatność cateringu?' : 'Następna płatność: ' + occ.name + '?',
+    title: 'Następna płatność: ' + occ.name + '?',
   };
 }
 

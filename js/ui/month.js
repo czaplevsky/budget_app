@@ -37,7 +37,7 @@ export function renderMonth(ctx) {
   rows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(t.limitAll, { noUnit: true, round: 'auto' }) + '</td><td class="num">' +
     fmtMoney(t.spentAll, N) + '</td>' + diffCell(t.limitAll - t.spentAll) + '</tr>';
   outside.forEach((b) => {
-    rows += '<tr class="off"><td>' + esc(b.name) + ' (poza limitami)</td><td class="num">–</td><td class="num">' + fmtMoney(t.outsideSpent, N) + '</td><td class="num">–</td></tr>';
+    rows += '<tr class="off"><td>' + esc(b.name) + ' (poza limitami)</td><td class="num">–</td><td class="num">' + fmtMoney(b.spent, N) + '</td><td class="num">–</td></tr>';
   });
   h += '<div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Koszyk</th><th>Limit</th><th>Wydane</th><th>Różnica</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 
@@ -62,15 +62,11 @@ export function renderMonth(ctx) {
   SOURCES.forEach((s) => {
     const v = (t.bySource && t.bySource[s]) || 0;
     total += v;
-    if (s === 'kredyt') {
-      srows += '<tr class="cc"><td>' + esc(SRC_LABEL[s]) + '<small>plan: nie dokładać</small></td><td class="num">' + fmtMoney(v) + '</td></tr>';
-    } else {
-      srows += '<tr><td>' + esc(SRC_LABEL[s]) + '</td><td class="num">' + fmtMoney(v) + '</td></tr>';
-    }
+    srows += '<tr' + (s === 'kredyt' ? ' class="cc"' : '') + '><td>' + esc(SRC_LABEL[s]) + '</td><td class="num">' + fmtMoney(v) + '</td></tr>';
   });
   srows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(total) + '</td></tr>';
   h += '<div class="sec">Wg źródła</div><div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Źródło</th><th>Wydane</th></tr></thead><tbody>' + srows + '</tbody></table></div>';
-  h += '<div class="note-s">Liczone łącznie z Wyjazdami. Karta kredytowa jest wyróżniona, bo plan mówi, żeby na nią nie dokładać.</div>';
+  h += '<div class="note-s">Liczone łącznie z wydatkami z oszczędności. Karta kredytowa jest wyróżniona, bo te pieniądze trzeba jeszcze spłacić.</div>';
 
   // poza budżetem: wpisy, które nie wchodzą do żadnej z powyższych sum
   const nb = t.nonBudget;

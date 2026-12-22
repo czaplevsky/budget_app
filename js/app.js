@@ -12,6 +12,7 @@ import * as month from './ui/month.js';
 import * as settings from './ui/settings.js';
 import * as welcome from './ui/welcome.js';
 import * as plans from './ui/plans.js';
+import * as start from './ui/start.js';
 import * as cash from './ui/cash.js';
 import { initSync } from './sync.js';
 
@@ -26,6 +27,7 @@ const ui = {
   cash: null,         // stan okna "Konto i karta" (null = zamknięte)
   importMsg: null,    // wynik wczytania kopii
   pasteText: '',
+  start: null,        // panel "z czatem AI" (start.js)
   welcomePaste: false,
   welcomeText: '',
   persisted: null,
@@ -110,7 +112,7 @@ function render(opts) {
   occ.renderDialog(ctx);
 }
 
-const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, occ.actions, history.actions, month.actions, settings.actions, welcome.actions, plans.actions, cash.actions, {
+const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, occ.actions, history.actions, month.actions, settings.actions, welcome.actions, plans.actions, start.actions, cash.actions, {
   tab(el) {
     const t = el.dataset.tab;
     if (t === ui.tab && ui.basket == null) {
@@ -124,7 +126,7 @@ const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, o
   },
 });
 const changes = Object.assign({}, sheet.changes, occ.changes, settings.changes, plans.changes, cash.changes);
-const inputs = Object.assign({}, sheet.inputs, settings.inputs, welcome.inputs, plans.inputs, cash.inputs);
+const inputs = Object.assign({}, sheet.inputs, settings.inputs, welcome.inputs, plans.inputs, start.inputs, cash.inputs);
 
 function fail(err) {
   console.error(err);

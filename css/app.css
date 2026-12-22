@@ -76,6 +76,11 @@ input,textarea{font:inherit;color:inherit}
 .out .nm{font-size:16px;font-weight:600}
 .out .m{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:14px;color:var(--muted)}
 .out .m b{color:var(--ink)}
+.tile.addt{align-items:center;justify-content:center;gap:12px;background:transparent;box-shadow:none;border:1.5px dashed var(--line-strong);color:var(--muted);font-size:15px;font-weight:600}
+.addt svg,.addr svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.out.addr{display:flex;align-items:center;justify-content:center;gap:12px;min-height:64px;color:var(--muted);font-weight:600}
+.meter.sv{height:6px;border-radius:3px;background:var(--line);margin:12px 0 0;overflow:hidden}
+.meter.sv i{display:block;height:100%;background:var(--accent);border-radius:3px}
 .out .nt{margin-top:8px;font-size:13px;line-height:18px;color:var(--muted)}
 /* baner kopii */
 .banner{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:56px;padding:12px 16px;margin:0 0 16px;border-radius:16px;background:var(--warn-tint);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent);font-size:14px;line-height:20px;font-weight:600}

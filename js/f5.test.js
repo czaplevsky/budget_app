@@ -320,7 +320,7 @@ try {
     });
     await on('s2', async () => {
       const res = await D.importBackup(backupText);
-      eq(res, { added: 4, updated: 0, unchanged: 9 }, 'importBackup do czystej bazy: 4 wpisy dodane, 9 domyslnych koszykow bez zmian');
+      eq(res, { added: 4, updated: 0, unchanged: 5 }, 'importBackup do czystej bazy: 4 wpisy dodane, 5 domyslnych koszykow bez zmian');
       const all = await D.loadAll();
       for (const [k, v] of Object.entries(vals)) {
         eq([k in all.settings, all.settings[k]], [true, v], 'po imporcie: ' + k + ' = ' + JSON.stringify(v));

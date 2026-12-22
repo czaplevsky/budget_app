@@ -121,10 +121,13 @@ function cmpEntriesDesc(a, b) {
   return 0;
 }
 
-// koszyki widoczne w miesiacu ym (kontrakt 11.2): bez deleted; 'extra' tylko w zakresie from..until
+// koszyki widoczne w miesiacu ym (kontrakt 11.2, F6): 'extra' tylko w zakresie from..until;
+// `since` = od ktorego miesiaca koszyk istnieje; usuniety z `deletedYm` zostaje w miesiacach sprzed usuniecia
 export function basketsForMonth(baskets, ym) {
   return (baskets || []).filter((b) => {
-    if (!b || b.deleted) return false;
+    if (!b) return false;
+    if (b.deleted && !(b.kind !== 'extra' && b.deletedYm && ym < b.deletedYm)) return false;
+    if (b.since && ym < b.since) return false;
     if (b.kind === 'extra') return !!b.from && !!b.until && b.from <= ym && ym <= b.until;
     return true;
   });
@@ -166,6 +169,36 @@ function occIndexes(entries, occStates) {
   return { entryByOcc, skipped };
 }
 
+// wplata na oszczednosci: przelew wlasny ze wskazanym koszykiem
+function isDeposit(e, basketId) {
+  return !e.deleted && entryKind(e) === 'transfer' && e.saving === basketId;
+}
+
+// stan oszczednosci: zdjecie (saved) + wplaty po zdjeciu - wydatki po zdjeciu. null = stan nieustawiony.
+// Koszyk 'wyjazdy' bez wlasnego zdjecia liczy sie ze starych ustawien wakacjeBalance / wakacjeAsOf.
+export function savingState(b, entries, settings) {
+  let base = null;
+  let asOf = null;
+  let asOfAt = null;
+  if (typeof b.saved === 'number') {
+    base = b.saved;
+    asOf = b.savedAsOf || null;
+    asOfAt = b.savedAsOfAt || null;
+  } else if (b.id === 'wyjazdy' && settings && typeof settings.wakacjeBalance === 'number') {
+    base = settings.wakacjeBalance;
+    asOf = settings.wakacjeAsOf || null;
+  }
+  const goal = typeof b.goal === 'number' && b.goal > 0 ? b.goal : null;
+  if (base === null) return { balance: null, goal, asOf: null };
+  let balance = base;
+  for (const e of entries || []) {
+    if (!afterSnapshot(e, asOf, asOfAt)) continue;
+    if (isDeposit(e, b.id)) balance += e.amount;
+    else if (e.basket === b.id && isBudgetEntry(e)) balance -= signed(e);
+  }
+  return { balance, goal, asOf };
+}
+
 export function monthState(ym, data, today) {
   const basketsIn = data.baskets || [];
   const entries = (data.entries || []).filter((e) => !e.deleted);
@@ -194,7 +227,7 @@ export function monthState(ym, data, today) {
   const visibleIds = new Set(basketsForMonth(basketsIn, ym).map((b) => b.id));
   const entryBasketIds = new Set(monthEntries.map((e) => e.basket));
   const baskets = basketsIn
-    .filter((b) => (b.kind !== 'extra' && !b.deleted) || visibleIds.has(b.id) || entryBasketIds.has(b.id))
+    .filter((b) => visibleIds.has(b.id) || entryBasketIds.has(b.id))
     .slice()
     .sort((a, b) => (a.order || 0) - (b.order || 0))
     .map((b) => {
@@ -210,8 +243,8 @@ export function monthState(ym, data, today) {
       if (b.kind === 'outside') limit = null;
       // potwierdzone wystąpienie liczy się kwotą faktycznie zapłaconą (catering droższy o 3 zł nie robi czerwonego koszyka)
       else if (b.kind === 'planned') limit = bOccs.reduce((s, o) => (o.state === 'skipped' ? s : s + (o.state === 'confirmed' ? o.paidAmount : o.amount)), 0);
-      // extra poza swoim zakresem (albo usunięty) ma limit 0: wydatki się liczą, kwota z budżetu już nie
-      else if (b.kind === 'extra' && !visibleIds.has(b.id)) limit = 0;
+      // extra poza zakresem albo koszyk usunięty ma limit 0: wydatki się liczą, kwota z budżetu już nie
+      else if ((b.kind === 'extra' || b.deleted) && !visibleIds.has(b.id)) limit = 0;
       else limit = b.limit || 0;
 
       const remaining = limit === null ? null : limit - spent;
@@ -234,6 +267,11 @@ export function monthState(ym, data, today) {
         reimbEntries: bReimb,
         occurrences: bOccs,
       };
+      if (b.kind === 'outside') {
+        out.saving = savingState(b, entries, settings);
+        out.deposits = allMonthEntries.filter((e) => isDeposit(e, b.id)).sort(cmpEntriesDesc);
+        out.deposited = out.deposits.reduce((s, e) => s + e.amount, 0);
+      }
       if (typeof b.weekendLimit === 'number' && b.weekendLimit > 0) {
         const wSpent = budgetEntries
           .filter((e) => e.basket === b.id && (e.date === weekend.from || e.date === weekend.to))

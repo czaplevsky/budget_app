@@ -1,17 +1,17 @@
-// Ustawienia: limity, weekend Miasta, saldo Wakacje, kopia, wczytanie, CSV, status przechowywania.
-import { saveBasket, setSetting } from '../db.js';
-import { fmtMoney, parseAmount } from '../format.js';
-import { esc, ICON, fmtStamp, nowIso } from './util.js';
+// Ustawienia: koszyki, oszczędności, płatności, czat AI, chmura, kopia, wczytanie, CSV, status przechowywania.
+import { fmtMoney } from '../format.js';
+import { esc, ICON, fmtStamp } from './util.js';
 import { backupNow, csvNow, importText, importFile } from './backup.js';
 import { showToast } from './toast.js';
 import { getAi, setAi, clearAi, maskKey, checkKey, PREFERRED } from './receipt.js';
 import { getLog, clearUsage, summarize, fmtUsd, fmtPln, USD_PLN } from '../usage.js';
 import { monthOf } from '../format.js';
-import { renderPlanSections } from './plans.js';
+import { renderBasketSections, renderPlanSections } from './plans.js';
+import { startPanelHtml } from './start.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
 
-export const APP_VERSION = 'F5 · 2026-11';
+export const APP_VERSION = 'F6 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 
@@ -31,6 +31,8 @@ function fmtWhen(iso) {
 // Komunikat błędu chmury po ludzku (wspólny dla Ustawień i powitania).
 export function syncErrText(kind) {
   if (kind === 'auth') return 'Złe hasło.';
+  if (kind === 'owner') return 'To hasło innej osoby. Na tym telefonie są już dane kogoś innego, więc nic nie zostało połączone.';
+  if (kind === 'mix') return 'Na telefonie i w chmurze są już dane. Połącz je tylko wtedy, gdy jedne i drugie są Twoje.';
   if (kind === 'network') return 'Brak sieci. Spróbuj ponownie za chwilę.';
   return 'Chmura nie odpowiada. Spróbuj później.';
 }
@@ -42,9 +44,9 @@ function syncInfo(st) {
   if (st.lastError || st.errorKind) {
     const k = st.errorKind;
     return {
-      text: k === 'auth' ? 'Złe hasło' : k === 'network' ? 'Brak sieci, spróbuję później' : 'Chmura nie odpowiada',
+      text: k === 'auth' ? 'Złe hasło' : k === 'owner' ? 'Hasło innej osoby' : k === 'network' ? 'Brak sieci, spróbuję później' : 'Chmura nie odpowiada',
       cls: 'warnc',
-      hint: k === 'auth' ? 'Rozłącz i wpisz hasło jeszcze raz' : (when ? 'Ostatnio udało się ' + when : ''),
+      hint: k === 'owner' ? 'Nic nie zostało wysłane ani pobrane. Rozłącz i wpisz swoje hasło' : k === 'auth' ? 'Rozłącz i wpisz hasło jeszcze raz' : (when ? 'Ostatnio udało się ' + when : ''),
     };
   }
   if (when) return { text: 'Zsynchronizowano ' + when, cls: 'good', hint: '' };
@@ -60,6 +62,7 @@ function renderCloud(ctx) {
       '<input type="password" class="cloudpw" id="syncSecret" data-input="sync-secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hasło do chmury" aria-label="Hasło do chmury" value="' + esc(ui.syncSecret || '') + '">' +
       '<button type="button" class="btn pri block" data-act="sync-connect"' + (ui.syncBusy ? ' disabled' : '') + '>' + (ui.syncBusy ? 'Łączę…' : 'Połącz z chmurą') + '</button>';
     if (ui.syncMsg) h += '<div class="res ' + (ui.syncMsg.ok ? 'okr' : 'err') + '" role="status">' + esc(ui.syncMsg.text) + '</div>';
+    if (ui.syncMsg && ui.syncMsg.mix) h += '<button type="button" class="btn sec2 block" data-act="sync-connect" data-mix="1">To moje dane, połącz</button>';
     h += '</div>';
   } else {
     const info = syncInfo(st);
@@ -118,15 +121,6 @@ export function bindSyncUi(ctx) {
   });
 }
 
-function inputVal(g) { return g == null ? '' : fmtMoney(g, { noUnit: true }); }
-
-function parseField(raw) {
-  const s = String(raw).trim();
-  if (s === '') return 0;
-  const g = parseAmount(s);
-  return g == null || g < 0 ? null : g;
-}
-
 export function importMsgHtml(ctx) {
   const m = ctx.ui.importMsg;
   if (!m) return '';
@@ -136,7 +130,6 @@ export function importMsgHtml(ctx) {
 export function renderSettings(ctx) {
   const { data, ui } = ctx;
   const s = data.settings || {};
-  const baskets = data.baskets.slice().sort((a, b) => a.order - b.order);
   let h = '<h1 class="large">Ustawienia</h1>';
 
   const kc = ctx.cash && ctx.cash.konto;
@@ -145,29 +138,9 @@ export function renderSettings(ctx) {
     '<button type="button" class="srow srowb" data-act="open-cash"><span class="nm">Konto i karta<small>saldo, dług karty, wypłata, zwroty</small></span>' +
     '<span class="val num' + (kset && kc.balance < 0 ? ' neg' : '') + '">' + (kset ? fmtMoney(kc.balance) : 'nie ustawiono') + '</span></button></div>';
 
-  h += '<div class="sec">Limity miesięczne</div><div class="card list">';
-  baskets.forEach((b) => {
-    if (b.kind === 'extra' || b.deleted) return;
-    if (b.kind === 'daily' || b.kind === 'fixed') {
-      h += '<div class="srow"><span class="nm">' + esc(b.name) + (b.kind === 'fixed' ? '<small>płatności stałe razem</small>' : '') + '</span>' +
-        '<span class="inp"><input type="text" inputmode="decimal" autocomplete="off" class="num" data-change="limit" data-id="' + esc(b.id) + '" value="' + inputVal(b.limit || 0) + '" aria-label="Limit: ' + esc(b.name) + '">zł</span></div>';
-      if (b.id === 'miasto') {
-        h += '<div class="srow"><span class="nm">Limit weekendu (sob+nd)<small>' + esc(b.name) + '</small></span>' +
-          '<span class="inp"><input type="text" inputmode="decimal" autocomplete="off" class="num" data-change="weekend" data-id="' + esc(b.id) + '" value="' + (b.weekendLimit ? inputVal(b.weekendLimit) : '') + '" placeholder="0,00" aria-label="Limit weekendu">zł</span></div>';
-      }
-    } else if (b.kind === 'planned') {
-      h += '<div class="srow"><span class="nm">' + esc(b.name) + '<small>wynika z płatności planowanych</small></span><span class="val">automat</span></div>';
-    } else {
-      h += '<div class="srow"><span class="nm">' + esc(b.name) + '<small>poza limitami, z celu Wakacje</small></span><span class="val">bez limitu</span></div>';
-    }
-  });
-  h += '</div>';
-
+  h += renderBasketSections(ctx);
   h += renderPlanSections(ctx);
-
-  h += '<div class="sec">Cel Wakacje</div><div class="card list">' +
-    '<div class="srow"><span class="nm">Saldo<small>stan celu w dniu poniżej</small></span><span class="inp"><input type="text" inputmode="decimal" autocomplete="off" class="num" data-change="wak-balance" value="' + inputVal(s.wakacjeBalance) + '" placeholder="0,00" aria-label="Saldo Wakacje">zł</span></div>' +
-    '<div class="srow"><span class="nm">Na dzień<small>wpisy Wyjazdów po tej dacie obniżają saldo</small></span><span class="inp"><input type="date" data-change="wak-date" value="' + esc(s.wakacjeAsOf || '') + '" aria-label="Data salda"></span></div></div>';
+  h += '<div class="sec">Z czatem AI</div><div class="card list">' + startPanelHtml(ctx, true) + '</div>';
 
   h += renderCloud(ctx);
 
@@ -290,7 +263,7 @@ export const actions = {
     ui.syncMsg = null;
     ctx.render();
     let r;
-    try { r = await connect(ctx, secret); } catch (err) { console.warn(err); r = { ok: false, kind: 'server' }; }
+    try { r = await connect(ctx, secret, { allowMix: el.dataset.mix === '1' }); } catch (err) { console.warn(err); r = { ok: false, kind: 'server' }; }
     ui.syncBusy = false;
     if (isConfigured()) {
       // sekret zapisany (próbny pull przeszedł); jeśli pierwszy sync się nie udał, błąd widać w linii statusu
@@ -299,7 +272,7 @@ export const actions = {
       ctx.render();
       showToast(r && r.ok ? 'Połączono z chmurą' : 'Połączono, ale synchronizacja się nie udała');
     } else {
-      ui.syncMsg = { ok: false, text: syncErrText(r && r.kind) };
+      ui.syncMsg = { ok: false, text: syncErrText(r && r.kind), mix: !!(r && r.kind === 'mix') };
       ctx.render();
     }
   },
@@ -345,53 +318,6 @@ export const changes = {
     setAi({ key: k, model: '' });
     el.value = '';
     await runAiCheck(ctx);
-  },
-  async limit(el, ctx) {
-    const b = ctx.data.baskets.find((x) => x.id === el.dataset.id);
-    if (!b) return;
-    const g = parseField(el.value);
-    if (g == null) {
-      el.value = inputVal(b.limit || 0);
-      showToast('Nieprawidłowa kwota');
-      return;
-    }
-    await saveBasket(Object.assign({}, b, { limit: g, updatedAt: nowIso() }));
-    await ctx.reload({ keepSettings: true });
-    el.value = inputVal(g);
-  },
-  async weekend(el, ctx) {
-    const b = ctx.data.baskets.find((x) => x.id === el.dataset.id);
-    if (!b) return;
-    const g = parseField(el.value);
-    if (g == null) {
-      el.value = b.weekendLimit ? inputVal(b.weekendLimit) : '';
-      showToast('Nieprawidłowa kwota');
-      return;
-    }
-    await saveBasket(Object.assign({}, b, { weekendLimit: g, updatedAt: nowIso() }));
-    await ctx.reload({ keepSettings: true });
-    el.value = g ? inputVal(g) : '';
-  },
-  async 'wak-balance'(el, ctx) {
-    const g = parseField(el.value);
-    if (g == null) {
-      el.value = inputVal(ctx.data.settings.wakacjeBalance);
-      showToast('Nieprawidłowa kwota');
-      return;
-    }
-    await setSetting('wakacjeBalance', g);
-    if (!ctx.data.settings.wakacjeAsOf) {
-      await setSetting('wakacjeAsOf', ctx.today);
-      const d = document.querySelector('[data-change="wak-date"]');
-      if (d) d.value = ctx.today;
-    }
-    await ctx.reload({ keepSettings: true });
-    el.value = inputVal(g);
-  },
-  async 'wak-date'(el, ctx) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(el.value)) return;
-    await setSetting('wakacjeAsOf', el.value);
-    await ctx.reload({ keepSettings: true });
   },
   async 'file-import'(el, ctx) {
     const f = el.files && el.files[0];
