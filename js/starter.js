@@ -161,6 +161,17 @@ function monthlyAverage(payments, basketName) {
     .reduce((s, p) => s + Math.round(p.amount / (p.rule.every || 1)), 0);
 }
 
+// Początek płatności. Istniejąca nie przesuwa się do przodu (zniknęłaby z bieżącego i minionych miesięcy):
+// bierzemy najwcześniejszy miesiąc od starego początku, który trafia w rytm z pliku.
+function startMonth(old, rule, ym) {
+  if (!old || !old.rule.anchor) return rule.anchor || ym;
+  if (!rule.anchor) return old.rule.anchor;
+  const idx = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+  const every = rule.every || 1;
+  const shift = (((idx(rule.anchor) - idx(old.rule.anchor)) % every) + every) % every;
+  return shiftMonth(old.rule.anchor, shift);
+}
+
 /**
  * Porównuje plik z danymi appki. opts: { today, nowIso, newId, isPristine }.
  * Zwraca rekordy do zapisu i podsumowanie do podglądu. Niczego nie zapisuje. Rzuca, gdy nazwy koszyka nie da się znaleźć.
@@ -170,6 +181,8 @@ export function planStarter(p, data, opts) {
   const ym = monthOf(today);
   const live = data.baskets.filter((b) => !b.deleted);
   const used = new Set([...data.entries.map((e) => e.basket), ...data.schedules.filter((s) => s.active).map((s) => s.basket)]);
+  // bez historii nie ma czego chronić: koszyki obejmują też wcześniejsze miesiące, które ktoś uzupełni
+  const since = data.entries.some((e) => monthOf(e.date) < ym) ? { since: ym } : {};
   const baskets = [];
   const summary = { baskets: [], savings: [], removed: [], payments: [], entries: 0, entriesSum: 0, confirmed: 0, duplicates: 0, future: 0 };
   let order = live.reduce((m, b) => (b.kind === 'extra' || b.kind === 'outside' ? m : Math.max(m, b.order || 0)), 0);
@@ -187,18 +200,19 @@ export function planStarter(p, data, opts) {
     if (old && old.kind === 'outside') throw new Error('„' + b.name + '” to u Ciebie cel oszczędzania. Zmień nazwę koszyka w pliku.');
     let limit = b.limit;
     if (limit === undefined && b.kind === 'fixed' && !(old && old.limit)) limit = monthlyAverage(p.payments, b.name);
-    const rec = old ? { ...old } : { id: 'b-' + newId().replace(/-/g, '').slice(0, 10), name: b.name, kind: b.kind, order: ++order, limit: 0, since: ym };
+    const rec = old ? { ...old } : { id: 'b-' + newId().replace(/-/g, '').slice(0, 10), name: b.name, kind: b.kind, order: ++order, limit: 0, ...since };
+    if (old && isPristine(old) && !used.has(old.id)) rec.kind = b.kind; // nietknięty koszyk startowy przyjmuje rodzaj z pliku
     if (limit !== undefined) rec.limit = limit;
     if (b.hint) rec.hint = b.hint;
     if (b.weekendLimit && rec.kind === 'daily') rec.weekendLimit = b.weekendLimit;
-    put(rec, old, ['limit', 'hint', 'weekendLimit']);
+    put(rec, old, ['kind', 'limit', 'hint', 'weekendLimit']);
     summary.baskets.push({ name: rec.name, kind: rec.kind, limit: rec.limit || 0, isNew: !old });
   }
 
   for (const s of p.savings) {
     const old = find(s.name);
     if (old && old.kind !== 'outside') throw new Error('„' + s.name + '” to u Ciebie zwykły koszyk. Zmień nazwę celu w pliku.');
-    const rec = old ? { ...old } : { id: 's-' + newId().replace(/-/g, '').slice(0, 10), name: s.name, kind: 'outside', order: ++goalOrder, limit: 0, since: ym, saved: s.saved || 0, savedAsOf: today, savedAsOfAt: nowIso };
+    const rec = old ? { ...old } : { id: 's-' + newId().replace(/-/g, '').slice(0, 10), name: s.name, kind: 'outside', order: ++goalOrder, limit: 0, ...since, saved: s.saved || 0, savedAsOf: today, savedAsOfAt: nowIso };
     if (s.goal) rec.goal = s.goal;
     put(rec, old, ['goal']); // stanu istniejącego celu plik nie rusza: pilnuje go już appka
     summary.savings.push({ name: rec.name, goal: rec.goal || null, saved: old ? null : rec.saved, isNew: !old });
@@ -226,13 +240,16 @@ export function planStarter(p, data, opts) {
 
   const schedules = [];
   const allSched = data.schedules.filter((s) => s.active).slice();
+  const free = allSched.slice(); // płatności sprzed wczytania; każda pasuje najwyżej raz, więc dwie o tej samej nazwie się nie zjadają
   for (const pay of p.payments) {
     const b = need(pay.basket, 'Płatność ' + pay.name);
     if (b.kind !== 'fixed' && b.kind !== 'planned') throw new Error('Płatność ' + pay.name + ': koszyk „' + b.name + '” nie jest na rachunki (rodzaj stale albo planowane).');
     const once = pay.rule.type === 'once';
-    const old = allSched.find((s) => s.basket === b.id && normName(s.name) === normName(pay.name) && s.rule.type === pay.rule.type &&
-      (!once || s.rule.date === pay.rule.date));
-    const rule = once ? pay.rule : { ...(old ? old.rule : {}), ...pay.rule, anchor: pay.rule.anchor || (old ? old.rule.anchor : ym) };
+    const score = (s) => (s.rule.day === pay.rule.day ? 2 : 0) + (s.amount === pay.amount ? 1 : 0);
+    const old = free.filter((s) => s.basket === b.id && normName(s.name) === normName(pay.name) && s.rule.type === pay.rule.type &&
+      (!once || s.rule.date === pay.rule.date)).sort((x, y) => score(y) - score(x))[0];
+    if (old) free.splice(free.indexOf(old), 1);
+    const rule = once ? pay.rule : { ...(old ? old.rule : {}), ...pay.rule, anchor: startMonth(old, pay.rule, ym) };
     if (!once && !pay.rule.every) delete rule.every;
     const same = old && old.amount === pay.amount && old.source === pay.source &&
       ['day', 'anchor', 'date'].every((k) => old.rule[k] === rule[k]) && (old.rule.every || 1) === (rule.every || 1);

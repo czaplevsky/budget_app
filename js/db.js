@@ -686,6 +686,13 @@ export async function applyRemote(recs) {
   return out;
 }
 
+/** Czy na telefonie są już czyjeś dane: cokolwiek poza nietkniętą listą startową (także usunięte wpisy i saldo konta). */
+export async function hasLocalData() {
+  const d = await readEverything();
+  return d.entries.length > 0 || d.schedules.length > 0 || d.occStates.length > 0 || d.baskets.some((b) => !isPristineBasket(b)) ||
+    d.settingRows.some((r) => !isLocalSettingKey(r.key) && r.key !== 'onboarded');
+}
+
 // ---------------------------------------------------------------------------
 // Kopia zapasowa
 // ---------------------------------------------------------------------------
@@ -693,9 +700,11 @@ export async function applyRemote(recs) {
 export async function exportBackup() {
   const { baskets, entries, schedules, occStates, settingRows } = await readEverything();
   baskets.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const owner = settingRows.find((r) => r.key === 'sync.owner');
   const payload = {
     app: 'koszyki',
     schema: 1,
+    ...(owner ? { owner: owner.value } : {}), // czyja to kopia (numer osoby z chmury)
     exportedAt: nowIso(),
     baskets,
     schedules,
@@ -723,7 +732,11 @@ function requireRecords(list, label, keyName) {
   }
 }
 
-export async function importBackup(text) {
+/**
+ * opts.askMix: gdy nie wiadomo, że kopia i telefon są tej samej osoby, rzuca błąd z kind = 'mix' (ekran pyta o potwierdzenie).
+ * Kopia innej osoby niż dane na telefonie nie wchodzi nigdy.
+ */
+export async function importBackup(text, opts) {
   let data;
   try {
     data = JSON.parse(String(text).replace(/^﻿/, ''));
@@ -751,6 +764,15 @@ export async function importBackup(text) {
   if (data.settings !== undefined && data.settings !== null) {
     if (!isPlainObject(data.settings)) throw new Error('Kopia jest uszkodzona: pole „settings” ma zły format.');
     incomingSettings = data.settings;
+  }
+
+  const fileOwner = Number.isInteger(data.owner) ? data.owner : null;
+  const owner = await getMeta('owner');
+  if (fileOwner !== null && owner !== null && fileOwner !== owner) {
+    throw new Error('To kopia innej osoby niż dane na tym telefonie. Nic nie zostało wczytane.');
+  }
+  if (opts && opts.askMix && (fileOwner === null || owner === null) && (owner !== null || await hasLocalData())) {
+    throw Object.assign(new Error('Na telefonie są już dane. Wczytaj kopię tylko wtedy, gdy jest Twoja.'), { kind: 'mix' });
   }
 
   const keyNames = { baskets: 'id', entries: 'id', schedules: 'id', occStates: 'occId' };
@@ -793,6 +815,7 @@ export async function importBackup(text) {
         settingsStore.put({ key, value, updatedAt: EPOCH_ISO });
       }
     }
+    if (fileOwner !== null && owner === null) settingsStore.put({ key: 'sync.owner', value: fileOwner });
     // Zaimportowane rekordy zachowują stare updatedAt, więc bez zdjęcia znaku wodnego nigdy nie poszłyby w górę.
     if (counts.added + counts.updated > 0) settingsStore.delete('sync.watermark');
   } catch (err) {

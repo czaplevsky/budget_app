@@ -243,8 +243,8 @@ export function monthState(ym, data, today) {
       if (b.kind === 'outside') limit = null;
       // potwierdzone wystąpienie liczy się kwotą faktycznie zapłaconą (catering droższy o 3 zł nie robi czerwonego koszyka)
       else if (b.kind === 'planned') limit = bOccs.reduce((s, o) => (o.state === 'skipped' ? s : s + (o.state === 'confirmed' ? o.paidAmount : o.amount)), 0);
-      // extra poza zakresem albo koszyk usunięty ma limit 0: wydatki się liczą, kwota z budżetu już nie
-      else if ((b.kind === 'extra' || b.deleted) && !visibleIds.has(b.id)) limit = 0;
+      // miesiąc poza zakresem koszyka (extra, usunięty, sprzed startu) ma limit 0: wydatki się liczą, kwota z budżetu już nie
+      else if (!visibleIds.has(b.id)) limit = 0;
       else limit = b.limit || 0;
 
       const remaining = limit === null ? null : limit - spent;

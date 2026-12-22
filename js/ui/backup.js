@@ -66,7 +66,7 @@ export async function csvNow(ctx) {
 }
 
 // Zwraca true, gdy import się udał. Wynik (albo błąd) trafia do ui.importMsg.
-export async function importText(ctx, text) {
+export async function importText(ctx, text, sure) {
   const raw = String(text || '').trim();
   if (!raw) {
     ctx.ui.importMsg = { ok: false, text: 'Brak treści kopii do wczytania.' };
@@ -74,7 +74,7 @@ export async function importText(ctx, text) {
     return false;
   }
   try {
-    const r = await importBackup(raw);
+    const r = await importBackup(raw, { askMix: !sure });
     await setSetting('onboarded', true);
     ctx.ui.importMsg = {
       ok: true,
@@ -85,7 +85,7 @@ export async function importText(ctx, text) {
     await ctx.reload();
     return true;
   } catch (err) {
-    ctx.ui.importMsg = { ok: false, text: (err && err.message) ? err.message : 'Nie udało się wczytać kopii.' };
+    ctx.ui.importMsg = { ok: false, text: (err && err.message) ? err.message : 'Nie udało się wczytać kopii.', raw: err && err.kind === 'mix' ? raw : null };
     ctx.render();
     return false;
   }

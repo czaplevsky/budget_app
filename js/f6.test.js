@@ -71,7 +71,7 @@ try {
     const u = getB(C.monthState('2026-12', w, TODAY), 'u');
     eq([u.limit, u.spent], [0, 700], 'usuniety z wpisem w tym miesiacu: wydatek zostaje w sumach, limit nie');
     const old = getB(C.monthState('2026-11', { ...d, entries: [en('n', '2026-11-05', 700)] }, TODAY), 'n');
-    eq([old.limit, old.spent], [5000, 700], 'nowy koszyk z wpisem sprzed startu jest widoczny');
+    eq([old.limit, old.spent], [0, 700], 'nowy koszyk z wpisem sprzed startu: wydatek widac, limit nie wchodzi');
   });
 
   await group('F6: oszczednosci', () => {
@@ -148,8 +148,56 @@ try {
     eq([again.baskets.length, again.schedules.length, again.entries.length, again.summary.nothing], [0, 0, 0, true], 'ten sam plik drugi raz nic nie zmienia');
     const higher = planStarter(parseStarter(START.replace('1000', '1100')), d, OPTS);
     eq([higher.schedules.length, higher.schedules[0].id === d.schedules.find((s) => s.name === 'Czynsz').id], [1, true], 'nowa kwota poprawia platnosc zamiast ja dublowac');
+    // rachunek z pliku z pozniejszym startem nie znika z minionych miesiecy
+    const later = planStarter(parseStarter(file({ payments: [{ name: 'Czynsz', amount: 1100, basket: 'Rachunki domowe', day: 10, firstMonth: '2027-03' }] })), d, OPTS);
+    eq(later.schedules[0].rule.anchor, '2026-12', 'istniejaca platnosc zachowuje poczatek');
+    const phase = planStarter(parseStarter(file({ payments: [{ name: 'Prąd', amount: 300, basket: 'Rachunki domowe', day: 20, everyMonths: 2, firstMonth: '2027-06' }] })), d, OPTS);
+    eq(phase.schedules[0].rule.anchor, '2027-02', 'zmiana rytmu: pierwszy pasujacy miesiac od starego poczatku');
+    const two = file({ payments: [{ name: 'Ubezpieczenie', amount: 120, basket: 'Rachunki domowe', day: 5 }, { name: 'Ubezpieczenie', amount: 80, basket: 'Rachunki domowe', day: 20 }] });
+    const t1 = planStarter(parseStarter(two), d, OPTS);
+    eq([t1.schedules.map((s) => s.amount), new Set(t1.schedules.map((s) => s.id)).size], [[12000, 8000], 2], 'dwie platnosci o tej samej nazwie zostaja dwiema');
+    eq(planStarter(parseStarter(two), { ...d, schedules: d.schedules.concat(t1.schedules) }, OPTS).summary.nothing, true, 'i drugi raz nic nie dodaja');
     eq((await thrown(() => planStarter(parseStarter(file({ payments: [{ name: 'X', amount: 5, basket: 'Pies', day: 1 }] })), d, OPTS))).includes('nie jest na rachunki'), true, 'rachunek w koszyku codziennym odrzucony');
   }));
+
+  await group('F6: rodzaj z pliku dla koszyka startowego', () => on('kind', async () => {
+    const plan = planStarter(parseStarter(file({ baskets: [{ name: 'Transport', type: 'stale' }], payments: [{ name: 'Bilet', amount: 110, basket: 'Transport', day: 1 }] })), await D.loadAll(), OPTS);
+    const t = plan.baskets.find((b) => b.id === 'transport');
+    eq([t.kind, t.limit, 'since' in t], ['fixed', 11000, false], 'nietkniety Transport przyjmuje rodzaj rachunkow');
+  }));
+
+  await group('F6: kopia zapasowa a wlasciciel', async () => {
+    let own; let old;
+    await on('bk1', async () => {
+      await D.saveEntry({ date: TODAY, amount: 100, basket: 'transport', source: 'konto' });
+      old = (await D.exportBackup()).text;
+      await D.setMeta('owner', 1);
+      own = (await D.exportBackup()).text;
+      eq([JSON.parse(old).owner, JSON.parse(own).owner], [undefined, 1], 'kopia zapisuje wlasciciela, gdy jest znany');
+      eq((await D.importBackup(own, { askMix: true })).added, 0, 'wlasna kopia wchodzi bez pytania');
+    });
+    await on('bk2', async () => {
+      await D.setMeta('owner', 2);
+      eq((await thrown(() => D.importBackup(own))).includes('innej osoby'), true, 'kopia innej osoby odrzucona');
+      eq((await thrown(() => D.importBackup(old, { askMix: true }))).includes('Twoja'), true, 'kopia bez wlasciciela wymaga potwierdzenia');
+      eq((await D.loadAll()).entries.length, 0, 'nic nie weszlo');
+    });
+    await on('bk3', async () => {
+      await D.importBackup(own, { askMix: true });
+      eq([(await D.loadAll()).entries.length, await D.getMeta('owner')], [1, 1], 'czysty telefon przyjmuje kopie razem z wlascicielem');
+    });
+    await on('bk4', async () => {
+      eq(await D.hasLocalData(), false, 'swiezy telefon nie ma danych');
+      await D.setSetting('onboarded', true);
+      eq(await D.hasLocalData(), false, 'samo przejscie powitania to nie dane');
+      await D.setSetting('kontoBalance', 100);
+      eq(await D.hasLocalData(), true, 'saldo konta to juz dane');
+    });
+    await on('bk5', async () => {
+      await D.saveBasket({ id: 'b-1', kind: 'daily', name: 'Pies', limit: 0, order: 9 });
+      eq(await D.hasLocalData(), true, 'wlasny koszyk bez limitu to juz dane');
+    });
+  });
 
   await group('F6: plik nie rusza koszykow w uzyciu', () => on('used', async () => {
     await D.saveEntry({ date: TODAY, amount: 100, basket: 'transport', source: 'konto' });
@@ -223,7 +271,7 @@ try {
     const entry = (note) => D.saveEntry({ date: TODAY, amount: 1000, basket: 'spozywcze', source: 'konto', note });
     const notes = async () => (await D.loadAll()).entries.map((e) => e.note).sort();
 
-    await on('T', async () => { await entry('wpis T'); legacy = true; eq((await S.connect(ctx, T)).ok, true, 'pierwsza osoba laczy sie jeszcze ze stara baza'); eq(await D.getMeta('owner'), null, 'stara baza nie podaje wlasciciela'); legacy = false; await S.syncNow(ctx); eq(await D.getMeta('owner'), 1, 'po migracji telefon zapamietuje wlasciciela przy zwyklym syncu'); await S.disconnect(); });
+    await on('T', async () => { await entry('wpis T'); legacy = true; eq((await S.connect(ctx, T)).kind, 'mix', 'telefon z danymi pyta takze przy starej bazie'); eq((await S.connect(ctx, T, { allowMix: true })).ok, true, 'pierwsza osoba laczy sie jeszcze ze stara baza'); eq(await D.getMeta('owner'), null, 'stara baza nie podaje wlasciciela'); legacy = false; await S.syncNow(ctx); eq(await D.getMeta('owner'), 1, 'po migracji telefon zapamietuje wlasciciela przy zwyklym syncu'); await S.disconnect(); });
     await on('K', async () => {
       eq((await S.connect(ctx, K)).ok, true, 'druga osoba laczy sie z pusta chmura');
       await entry('wpis K');
@@ -247,6 +295,13 @@ try {
       eq((await S.connect(ctx, T, { allowMix: true })).ok, true, 'po potwierdzeniu laczy');
       eq(await notes(), ['wpis T', 'wpis bez chmury'], 'polaczone dopiero po zgodzie');
       await S.disconnect();
+    });
+    await on('pusta', async () => {
+      await entry('wpis T bez wlasciciela');
+      people['haslo-trzeciej-osoby'] = 3;
+      const n = pushes;
+      const r = await S.connect(ctx, 'haslo-trzeciej-osoby');
+      eq([r.kind, pushes, S.isConfigured()], ['mix', n, false], 'dane na telefonie i pusta chmura innego hasla: najpierw pytanie');
     });
     await on('odtworzenie', async () => {
       const r = await S.restoreFromCloud(ctx, K);

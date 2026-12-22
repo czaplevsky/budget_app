@@ -32,7 +32,7 @@ function fmtWhen(iso) {
 export function syncErrText(kind) {
   if (kind === 'auth') return 'Złe hasło.';
   if (kind === 'owner') return 'To hasło innej osoby. Na tym telefonie są już dane kogoś innego, więc nic nie zostało połączone.';
-  if (kind === 'mix') return 'Na telefonie i w chmurze są już dane. Połącz je tylko wtedy, gdy jedne i drugie są Twoje.';
+  if (kind === 'mix') return 'Na telefonie są już dane i trafią do chmury tego hasła. Połącz tylko wtedy, gdy dane i hasło są Twoje.';
   if (kind === 'network') return 'Brak sieci. Spróbuj ponownie za chwilę.';
   return 'Chmura nie odpowiada. Spróbuj później.';
 }
@@ -124,7 +124,8 @@ export function bindSyncUi(ctx) {
 export function importMsgHtml(ctx) {
   const m = ctx.ui.importMsg;
   if (!m) return '';
-  return '<div class="res ' + (m.ok ? 'okr' : 'err') + '" role="status">' + esc(m.text) + '</div>';
+  return '<div class="res ' + (m.ok ? 'okr' : 'err') + '" role="status">' + esc(m.text) + '</div>' +
+    (m.raw ? '<button type="button" class="btn sec2 block" data-act="import-sure">To moja kopia, wczytaj</button>' : '');
 }
 
 export function renderSettings(ctx) {
@@ -298,6 +299,10 @@ export const actions = {
   },
   async 'backup-now'(el, ctx) { await backupNow(ctx); },
   async csv(el, ctx) { await csvNow(ctx); },
+  async 'import-sure'(el, ctx) {
+    const m = ctx.ui.importMsg;
+    if (m && m.raw) await importText(ctx, m.raw, true);
+  },
   async 'import-paste'(el, ctx) {
     const box = document.getElementById('pasteBox');
     await importText(ctx, box ? box.value : ctx.ui.pasteText);

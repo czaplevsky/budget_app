@@ -145,7 +145,7 @@ export function renderSheet(ctx) {
     const sorted = ctx.data.baskets.slice().sort((a, b) => a.order - b.order);
     // koszyki widoczne w miesiącu wybranej daty + zawsze aktualnie wybrany (edycja starego wpisu)
     const visible = basketsForMonth(sorted, monthOf(f.date));
-    const baskets = sorted.filter((b) => visible.indexOf(b) >= 0 || b.id === f.basket);
+    const baskets = sorted.filter((b) => visible.indexOf(b) >= 0 || b.id === f.basket || (!b.deleted && b.since && b.since > monthOf(f.date)));
     const msb = ctx.ms.baskets.find((b) => b.id === f.basket);
     h += '<div class="bgrid">' + baskets.map((b) =>
       '<button type="button" class="bk' + (b.kind === 'outside' ? ' out2' : '') + (f.basket === b.id ? ' on' : '') + '" data-act="sheet-basket" data-id="' + esc(b.id) + '">' + esc(b.name) + '</button>'

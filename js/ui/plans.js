@@ -126,7 +126,7 @@ function renderSchedEditor(ctx) {
   const ed = ctx.ui.edit;
   const baskets = sortedBaskets(ctx).filter((b) => isPlanBasket(b) || b.id === ed.basket);
   let h = '<div class="grab"></div><h2>' + (ed.id ? 'Edytuj płatność' : 'Nowa płatność') + '</h2>';
-  h += field('Nazwa', '<input class="desc" type="text" data-input="edit-name" value="' + esc(ed.name) + '" maxlength="80" autocomplete="off" autocapitalize="sentences" placeholder="np. Hipoteka" aria-label="Nazwa płatności">');
+  h += field('Nazwa', '<input class="desc" type="text" data-input="edit-name" value="' + esc(ed.name) + '" maxlength="80" autocomplete="off" autocapitalize="sentences" placeholder="np. Czynsz" aria-label="Nazwa płatności">');
   h += field('Kwota (zł)', '<input class="desc num" type="text" inputmode="decimal" data-input="edit-amt" value="' + esc(ed.amt) + '" autocomplete="off" placeholder="0,00" aria-label="Kwota">');
   h += field('Koszyk', '<div class="seg">' + baskets.map((b) =>
     '<button type="button" data-act="edit-basket" data-id="' + esc(b.id) + '" class="' + (ed.basket === b.id ? 'on' : '') + '">' + esc(b.name) + '</button>').join('') + '</div>');
@@ -383,7 +383,8 @@ async function saveXb(ctx) {
         order: ctx.data.baskets.filter(same).reduce((m, b) => Math.max(m, b.order || 0), base) + 1,
       }, patch);
       // nowy koszyk nie dopisuje swojego limitu do miesięcy, w których go nie było
-      if (ed.kind !== 'extra') rec.since = monthOf(ctx.today);
+      const ym = monthOf(ctx.today);
+      if (ed.kind !== 'extra' && ctx.data.entries.some((e) => monthOf(e.date) < ym)) rec.since = ym;
     }
     await saveBasket(rec);
     closeEditor(ctx);
@@ -409,6 +410,7 @@ async function deleteXb(ctx) {
   ed.busy = true;
   try {
     await saveBasket(Object.assign({}, orig, { deleted: true, deletedYm: monthOf(ctx.today) }));
+    if (ctx.ui.basket === orig.id) ctx.ui.basket = null; // szczegóły usuniętego koszyka znikają, a „+” go nie podpowiada
     closeEditor(ctx);
     await ctx.reload();
     showToast('Usunięto · ' + orig.name, async () => {

@@ -3,7 +3,7 @@
 // Bez hasła (sekretu) nic nie robi i nie dotyka sieci. Błędy nie wychodzą poza syncNow.
 // Szczegóły: CONTRACT-sync.md. Klucz poniżej jest publiczny (publishable), zaprojektowany do trzymania w kodzie strony;
 // prawdziwą ochroną jest hasło (sekret) wpisywane na urządzeniu.
-import { loadAll, collectChanges, applyRemote, getMeta, setMeta, setChangeListener, setSetting } from './db.js';
+import { hasLocalData, collectChanges, applyRemote, getMeta, setMeta, setChangeListener, setSetting } from './db.js';
 
 export const SYNC_URL = 'https://vuwhnbvegxfxjgxjkdur.supabase.co';
 export const SYNC_KEY = 'sb_publishable_KEwK7EO8ntZuV3LRSo1ZDw_yGFIA5_h';
@@ -174,12 +174,6 @@ async function checkOwner(owner) {
   const known = await getMeta('owner');
   if (known === null) await setMeta('owner', owner);
   else if (known !== owner) throw new SyncError('owner', OWNER_MSG);
-}
-
-/** Czy na telefonie są już czyjeś dane (wpisy, płatności albo ustawione limity). */
-async function hasLocalData() {
-  const d = await loadAll();
-  return d.entries.length > 0 || d.schedules.length > 0 || d.baskets.some((b) => b.limit > 0 || b.saved > 0);
 }
 
 async function runCycle(ctx) {
@@ -362,8 +356,9 @@ export async function connect(ctx, secret, opts) {
     const probe = parsePage(await rpc('koszyki_pull', { p_secret: s, p_since: null, p_limit: 1 }));
     const known = await getMeta('owner');
     if (known !== null && probe.owner !== null && known !== probe.owner) throw new SyncError('owner', OWNER_MSG);
-    if (known === null && probe.recs.length > 0 && !(opts && opts.allowMix) && await hasLocalData()) {
-      throw new SyncError('mix', 'Na telefonie i w chmurze są już dane');
+    // pusta chmura też wymaga pytania: dane z telefonu poszłyby na konto właściciela hasła
+    if (known === null && !(opts && opts.allowMix) && await hasLocalData()) {
+      throw new SyncError('mix', 'Na telefonie są już dane');
     }
   } catch (err) {
     const kind = err instanceof SyncError ? err.kind : 'server';

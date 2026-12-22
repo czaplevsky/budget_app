@@ -329,12 +329,12 @@ try {
     let eA;
     await on('A', async () => {
       eA = await D.saveEntry(ent({ note: 'z A' }));
-      const r = await S.connect(cA, SECRET);
+      const r = await S.connect(cA, SECRET, { allowMix: true });
       eq([r.ok, r.pushed], [true, 6], 'A: connect -> pelny sync wyslal 5 koszykow + wpis');
       eq(S.isConfigured(), true, 'A: sekret zapisany');
     });
     await on('B', async () => {
-      const r = await S.connect(cB, SECRET);
+      const r = await S.connect(cB, SECRET, { allowMix: true });
       eq([r.ok, r.pulled, r.pushed], [true, 1, 0], 'B: pobral wpis z A (koszyki rowne pominiete), nic nowego do wyslania');
       eq((await D.loadAll()).entries.map((x) => x.id), [eA.id], 'B ma wpis z A');
       eq(cB.reloads.length, 1, 'B: ctx.reload po pobraniu');
@@ -398,14 +398,14 @@ try {
       const empty = await S.connect(ctx, '   ');
       eq([empty.ok, S.isConfigured()], [false, false], 'puste haslo odrzucone');
       netHook = netFail;
-      const net = await S.connect(ctx, SECRET);
+      const net = await S.connect(ctx, SECRET, { allowMix: true });
       netHook = null;
       eq([net.ok, net.kind, S.isConfigured()], [false, 'network', false], 'connect bez sieci: kind network, sekret nie zapisany');
       netHook = () => ({ status: 500, json: { message: 'boom' } });
-      const srvErr = await S.connect(ctx, SECRET);
+      const srvErr = await S.connect(ctx, SECRET, { allowMix: true });
       netHook = null;
       eq([srvErr.ok, srvErr.kind, S.isConfigured()], [false, 'server', false], 'connect przy bledzie serwera: kind server');
-      const good = await S.connect(ctx, SECRET);
+      const good = await S.connect(ctx, SECRET, { allowMix: true });
       const expectedCount = (await D.collectChanges(null)).recs.length;
       eq([good.ok, S.getSecret(), srv.size()], [true, SECRET, expectedCount], 'poprawny connect: sekret zapisany, serwer ma wszystko');
       eq(good.pushed, expectedCount, 'connect: pushed = liczba zapisanych na serwerze');
@@ -413,7 +413,7 @@ try {
       // disconnect
       await S.disconnect();
       eq([S.isConfigured(), await D.getMeta('cursor'), await D.getMeta('watermark'), (await D.loadAll()).entries.length], [false, null, null, 2], 'disconnect: sekret i meta usuniete, dane lokalne zostaja');
-      const again = await S.connect(ctx, SECRET);
+      const again = await S.connect(ctx, SECRET, { allowMix: true });
       eq([again.ok, again.pushed], [true, 0], 'ponowny connect: wszystko juz na serwerze (pushed 0), ale wyslane od nowa');
       eq(srv.pushCalls() >= 2, true, 'ponowny connect wysyla wszystko od nowa (kolejny push)');
     });
@@ -425,7 +425,7 @@ try {
     const ctxA = makeCtx();
     await on('k1', async () => {
       await D.saveEntry(ent({ note: 'k' }));
-      const r = await S.connect(ctxA, SECRET);
+      const r = await S.connect(ctxA, SECRET, { allowMix: true });
       eq(r.ok, true, 'k1: connect ok');
       eq(await D.getMeta('cursor'), null, 'k1: pierwszy sync na pustej chmurze nie ma jeszcze kursora');
       eq((await S.syncNow(ctxA)).ok, true, 'k1: drugi sync ok');
@@ -454,12 +454,12 @@ try {
     const cY = makeCtx();
     await on('px', async () => {
       for (let i = 0; i < 8; i++) await D.saveEntry(ent({ note: 'p' + i, amount: 100 + i }));
-      await S.connect(cX, SECRET);
+      await S.connect(cX, SECRET, { allowMix: true });
     });
     await on('py', async () => {
       srv.calls.length = 0;
       srv.pullLog.length = 0;
-      const r = await S.connect(cY, SECRET);
+      const r = await S.connect(cY, SECRET, { allowMix: true });
       eq(r.ok, true, 'py: connect ok');
       eq((await D.loadAll()).entries.length, 8, 'paginacja: wszystkie 8 wpisow pobrane przy limicie 3 na strone');
       eq(srv.pullLog.length >= 4, true, 'wiele stron (more=true)');
@@ -500,7 +500,7 @@ try {
     const ctx = makeCtx();
     await on('n1', async () => {
       await D.saveEntry(ent({ note: 'pierwszy' }));
-      const c = await S.connect(ctx, SECRET);
+      const c = await S.connect(ctx, SECRET, { allowMix: true });
       eq(c.ok, true, 'n1: connect ok');
       const cursor0 = await D.getMeta('cursor');
       const wm0 = await D.getMeta('watermark');
@@ -538,7 +538,7 @@ try {
       eq(srv.calls.length, 0, 'po bledzie auth scheduleSync nie robi automatycznych prob');
       eq(S.getStatus().pending, false, 'auth: pending=false');
       srv = oldSrv;
-      const r6 = await S.connect(ctx, SECRET); // zmiana sekretu odblokowuje
+      const r6 = await S.connect(ctx, SECRET, { allowMix: true }); // zmiana sekretu odblokowuje
       eq([r6.ok, S.getStatus().errorKind], [true, null], 'connect po auth odblokowuje synchronizacje');
     });
   });
@@ -549,7 +549,7 @@ try {
     const ctx = makeCtx();
     await on('w1', async () => {
       await D.saveEntry(ent({ note: 'swiezy' }));
-      await S.connect(ctx, SECRET);
+      await S.connect(ctx, SECRET, { allowMix: true });
       const wm = await D.getMeta('watermark');
       eq(typeof wm, 'string', 'po syncu watermark ustawiony');
       const old = { ...ent(), id: 'imp-old', isRefund: false, deleted: false, createdAt: '2020-01-01T00:00:00.000Z', updatedAt: '2020-01-01T00:00:00.000Z' };
@@ -585,7 +585,7 @@ try {
         }
         return undefined;
       };
-      const r1 = await S.connect(ctx, SECRET);
+      const r1 = await S.connect(ctx, SECRET, { allowMix: true });
       eq([r1.ok, r1.kind, r1.pushed], [false, 'network', 0], 'paczka 2 zawodzi: wynik network');
       eq(srv.size(), 400, 'paczka 1 (400) jest na serwerze');
       eq(await D.getMeta('watermark'), EPOCH, 'watermark po udanej paczce = jej maxU');
@@ -604,7 +604,7 @@ try {
     const ctx = makeCtx();
     await on('d1', async () => {
       await D.saveEntry(ent({ note: 'd' }));
-      await S.connect(ctx, SECRET);
+      await S.connect(ctx, SECRET, { allowMix: true });
       // onStatus
       const events = [];
       const off = S.onStatus((s) => events.push(s.running));
@@ -636,7 +636,7 @@ try {
       eq([S.getStatus().pending, S.getStatus().configured, S.getStatus().lastOkAt], [false, false, null], 'disconnect: czysci pending i status');
       D.setChangeListener(null);
       // disconnect w trakcie trwajacego syncu: meta nie moga zostac nadpisane po wyczyszczeniu
-      await S.connect(ctx, SECRET);
+      await S.connect(ctx, SECRET, { allowMix: true });
       await D.saveEntry(ent({ note: 'w locie' }));
       const running = S.syncNow(ctx);
       const dc = S.disconnect();
@@ -648,7 +648,7 @@ try {
     await on('rc', async () => {
       const bad = await S.restoreFromCloud(ctxR, 'zle');
       eq([bad.ok, bad.kind, (await D.loadAll()).settings.onboarded], [false, 'auth', undefined], 'restoreFromCloud: zle haslo');
-      const r = await S.restoreFromCloud(ctxR, SECRET);
+      const r = await S.restoreFromCloud(ctxR, SECRET, { allowMix: true });
       eq([r.ok, r.pulled >= 1], [true, true], 'restoreFromCloud: pobrano dane');
       eq([(await D.loadAll()).settings.onboarded, (await D.loadAll()).entries.length >= 1], [true, true], 'restoreFromCloud: onboarded=true i wpisy z chmury na miejscu');
       eq(ctxR.reloads.length >= 1, true, 'restoreFromCloud: ctx.reload');
@@ -657,7 +657,7 @@ try {
     srv = makeServer(SECRET);
     const ctxE = makeCtx();
     await on('rc2', async () => {
-      const r = await S.restoreFromCloud(ctxE, SECRET);
+      const r = await S.restoreFromCloud(ctxE, SECRET, { allowMix: true });
       eq([r.ok, r.pulled, (await D.loadAll()).settings.onboarded], [true, 0, undefined], 'restoreFromCloud z pusta chmura: pulled 0, onboarded nie ustawione');
       await S.disconnect();
     });
@@ -679,7 +679,7 @@ try {
       const rb = await D.saveEntry(ent({ reimb: true, amount: 4000, note: 'sluzbowy' }));
       Object.assign(ids, { rp: rp.id, inc: inc.id, tr: tr.id, rb: rb.id });
       for (const [k, v] of Object.entries(settings)) await D.setSetting(k, v);
-      const r = await S.connect(cA, SECRET);
+      const r = await S.connect(cA, SECRET, { allowMix: true });
       eq([r.ok, r.pushed], [true, 5 + 4 + Object.keys(settings).length], 'F5 A: pelny sync wyslal koszyki, 4 wpisy nowych rodzajow i ustawienia');
       const sv = srv.get('entry', rp.id).d;
       eq([sv.kind, sv.basket, sv.source, sv.isRefund], ['cardRepay', '', 'konto', false], 'serwer: pelny obiekt cardRepay (kind, pusty basket) bez filtrowania pol');
@@ -688,7 +688,7 @@ try {
         'serwer: ustawienia z wartoscia ujemna i null');
     });
     await on('f5B', async () => {
-      const r = await S.connect(cB, SECRET);
+      const r = await S.connect(cB, SECRET, { allowMix: true });
       eq([r.ok, r.pushed], [true, 0], 'F5 B: connect pobral dane, nic nowego do wyslania');
       const all = await D.loadAll();
       for (const [name, id] of Object.entries(ids)) {
