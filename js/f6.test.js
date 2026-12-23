@@ -351,6 +351,17 @@ window.__testResult = { ...prev, passed: p, total: t, f6: { passed, total } };
     [screenGap({ ...ios, iw: 874, ih: 402 }, 62), 0, 'poziomo: bez poprawki'],
     [screenGap({ ...ios, standalone: false }, 62), 0, 'zwykla przegladarka: bez poprawki'],
   ];
+  const { swipeTarget } = await import('./ui/swipe.js');
+  const T = ['home', 'hist', 'month', 'set'];
+  cases.push(
+    [swipeTarget(T, 'home', -150, 0, 402), 'hist', 'w lewo: nastepna zakladka'],
+    [swipeTarget(T, 'month', 150, 0, 402), 'hist', 'w prawo: poprzednia'],
+    [swipeTarget(T, 'home', 200, 1, 402), null, 'przed pierwsza nic nie ma'],
+    [swipeTarget(T, 'set', -200, -1, 402), null, 'za ostatnia nic nie ma'],
+    [swipeTarget(T, 'hist', -60, 0, 402), null, 'za krotko: zostaje'],
+    [swipeTarget(T, 'hist', -60, -0.8, 402), 'month', 'krotkie machniecie wystarczy'],
+    [swipeTarget(T, 'hist', -60, 0.8, 402), null, 'cofniecie palca anuluje'],
+  );
   const ok = cases.filter(([a, b]) => a === b).length;
   cases.forEach(([a, b, n]) => { if (a !== b) console.error('F9 ' + n + ': ' + a + ' zamiast ' + b); });
   const r = window.__testResult;

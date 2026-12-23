@@ -17,6 +17,7 @@ import * as start from './ui/start.js';
 import * as cash from './ui/cash.js';
 import { initSync } from './sync.js';
 import { initScreen } from './ui/screen.js';
+import { initSwipe } from './ui/swipe.js';
 
 const ui = {
   tab: 'home',        // home | hist | month | set
@@ -132,6 +133,15 @@ const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, o
 });
 const changes = Object.assign({}, sheet.changes, occ.changes, settings.changes, plans.changes, cash.changes);
 const inputs = Object.assign({}, sheet.inputs, settings.inputs, welcome.inputs, plans.inputs, start.inputs, cash.inputs);
+
+initSwipe($('app'), {
+  order: Object.keys(VIEWS),
+  view: (t) => $(VIEWS[t]),
+  tab: () => ui.tab,
+  mark: (t) => document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === t)),
+  go(t) { ui.tab = t; ui.setPage = null; render(); },
+  back: () => (ui.tab === 'set' && ui.setPage ? () => settings.actions['set-page']({ dataset: { p: '' } }, ctx) : null),
+});
 
 function fail(err) {
   console.error(err);
