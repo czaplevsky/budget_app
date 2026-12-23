@@ -13,7 +13,7 @@ import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from 
 import { cloudFresh } from './home.js';
 import { screenInfo } from './screen.js';
 
-export const APP_VERSION = 'F10 · 2026-12';
+export const APP_VERSION = 'F11 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 
