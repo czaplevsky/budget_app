@@ -12,6 +12,9 @@ export function esc(s) {
   ));
 }
 
+/** Cofnięcie u góry okna, w tym samym stylu co na podstronach. */
+export const backTop = (act) => '<div class="wtop"><button type="button" class="back" data-act="' + act + '">' + ICON.back + 'Wróć</button></div>';
+
 export function nowIso() { return new Date().toISOString(); }
 
 import { usageBar, slip } from './steel.js';

@@ -71,7 +71,9 @@ export function openSheet(ctx, init) {
   }
   if (init.saving) { f.kind = 'transfer'; f.basket = null; f.source = 'konto'; }
   ctx.ui.sheet = f;
+  $('sheet').innerHTML = '';
   renderSheet(ctx);
+  void $('sheet').offsetHeight; // paragon najpierw stoi schowany w szczelinie, dopiero potem wyjeżdża
   $('scrim').classList.add('on');
   $('sheet').classList.add('on');
 }
@@ -131,7 +133,7 @@ export function renderSheet(ctx) {
   const title = f.id ? 'Edytuj wpis' : TITLES[f.kind];
   // rodzaj wpisu schowany pod tytułem: prawie zawsze to wydatek
   const kindsOn = !lockKind && (!!f.kindOpen || !isExp);
-  let h = '<div class="grab"></div><div class="sh-top"><button type="button" data-act="sheet-close">Anuluj</button>' +
+  let h = '<div class="sh-top"><button type="button" class="back" data-act="sheet-close">' + ICON.back + 'Wróć</button>' +
     (lockKind ? '<h2>' + title + '</h2>' : '<button type="button" class="kt" data-act="sheet-kinds" aria-expanded="' + kindsOn + '" aria-label="' + title + ', zmień rodzaj wpisu">' + title + ICON.fwd + '</button>') +
     (f.id ? '<button type="button" class="dl" data-act="sheet-delete">Usuń</button>' : '<span class="ph"></span>') + '</div>';
 
@@ -176,6 +178,13 @@ export function renderSheet(ctx) {
     }
   }
 
+  // aparat na środku ekranu: duży guzik od razu robi zdjęcie, obok zrzut z galerii (tylko nowy wydatek)
+  if (!f.id && isExp) {
+    const pick = (cam) => f.scanning ? '' : '<input type="file" accept="image/*"' + (cam ? ' capture="environment"' : '') + ' data-change="sheet-receipt" aria-label="' + (cam ? 'Zrób zdjęcie paragonu' : 'Wybierz zdjęcie lub zrzut ekranu z galerii') + '">';
+    h += '<div class="shoot"><label class="cam' + (f.scanning ? ' busy' : '') + '">' + ICON.cam + pick(true) + '</label>' +
+      '<label class="gal' + (f.scanning ? ' busy' : '') + '">' + (f.scanning ? 'Czytam…' : 'Z galerii') + pick(false) + '</label></div>';
+  }
+
   // data, opis i rzadkie opcje (zwroty) w jednym rzędzie
   const moreOn = isExp && (!!f.moreOpen || f.refund || f.reimb);
   h += '<div class="opts"><button type="button" class="dchip" data-act="sheet-datechip" aria-expanded="' + !!f.daysOpen + '">' + ICON.cal + esc(dateLabel(ctx, f.date)) + '</button>' +
@@ -206,12 +215,10 @@ export function renderSheet(ctx) {
     '<button type="button" class="key num" data-act="sheet-key" data-k="' + k + '"' + (k === 'back' ? ' aria-label="Usuń cyfrę"' : '') + '>' + (k === 'back' ? ICON.bs : k) + '</button>'
   ).join('') + '</div>';
   h += '<button type="button" class="primary" id="save" data-act="sheet-save"' + (canSave(ctx, f) ? '' : ' disabled') + '>' + saveLabel(ctx, f) + '</button>';
-  // Paragon na samym dole, w zasięgu kciuka (nowy wydatek; przy edycji i innych rodzajach nie ma sensu)
-  if (!f.id && isExp) {
-    h += '<label class="scan scanbar' + (f.scanning ? ' busy' : '') + '">' + ICON.cam + (f.scanning ? 'Czytam…' : 'Paragon / zrzut') +
-      (f.scanning ? '' : '<input type="file" accept="image/*" data-change="sheet-receipt" aria-label="Zdjęcie paragonu lub zrzut ekranu">') + '</label>';
-  }
-  $('sheet').innerHTML = h;
+  const old = $('sheet').querySelector('.form');
+  const top = old ? old.scrollTop : 0;
+  $('sheet').innerHTML = '<div class="slot"></div><div class="feed"><div class="paper form">' + h + '</div></div>';
+  $('sheet').querySelector('.form').scrollTop = top;
 }
 
 function updateAmt(ctx) {

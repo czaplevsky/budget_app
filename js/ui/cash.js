@@ -3,7 +3,7 @@
 // żeby odświeżenie ekranów w tle nie gubiło wpisywanego tekstu.
 import { setSetting, saveEntry, settleReimb, unsettleReimb } from '../db.js';
 import { parseSignedAmount, parseAmount, fmtMoney, todayYmd } from '../format.js';
-import { esc, dm, groszeToKeypad, srcChip } from './util.js';
+import { esc, backTop, dm, groszeToKeypad, srcChip } from './util.js';
 import { showToast } from './toast.js';
 
 const RE_YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -75,7 +75,7 @@ export function renderCash(ctx) {
   const c = ctx.cash;
   const el = $('cash');
   const top = el.scrollTop;
-  let h = '<div class="grab"></div><h2>Konto i karta</h2>' +
+  let h = '<div class="grab"></div>' + backTop('cash-close') + '<h2>Konto i karta</h2>' +
     '<p>Wpisz saldo z banku. Wpisy z późniejszą datą appka dolicza sama. Wypłatę dopisz jako Wpływ albo ustaw saldo od nowa.</p>';
 
   h += '<div class="sec">Konto</div>';

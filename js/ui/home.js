@@ -150,7 +150,6 @@ export function renderHome(ctx) {
   const pace = inHero.reduce((n, b) => n + (b.pace != null ? b.pace : Math.min(b.spent, b.limit || 0)), 0);
   let h = slip('<div class="pt"><h1>' + esc(monthName(ms.ym)) + '</h1><span>' + (ms.daysLeft === 1 ? 'ostatni dzień' : 'jeszcze ' + ms.daysLeft + ' ' + plural(ms.daysLeft)) + '</span></div>' +
     '<div class="eyebrow">Do wydania</div><div class="big' + (d.remaining < 0 ? ' neg' : '') + '">' + fmtMoney(d.remaining) + '</div>' +
-    (t.perDay == null ? '' : '<div class="sub">na dziś ok. <b>' + fmtMoney(t.perDay, { round: true }) + '</b></div>') +
     usageBar(d.spent, d.limit, pace) +
     '<div class="pl"><span>wydane</span><i></i><b>' + fmtMoney(d.spent, { round: true }) + ' z ' + fmtMoney(d.limit, { round: true }) + '</b></div>');
 

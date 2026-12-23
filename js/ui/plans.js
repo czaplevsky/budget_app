@@ -2,7 +2,7 @@
 import { saveSchedule, saveBasket } from '../db.js';
 import { fmtMoney, parseAmount, monthName, monthOf } from '../format.js';
 import { savingState } from '../calc.js';
-import { esc, SOURCES, SRC_SHORT, dm, nowIso } from './util.js';
+import { esc, backTop, SOURCES, SRC_SHORT, dm, nowIso } from './util.js';
 import { normName } from '../starter.js';
 import { showToast } from './toast.js';
 
@@ -128,7 +128,7 @@ function field(label, inner) {
 function renderSchedEditor(ctx) {
   const ed = ctx.ui.edit;
   const baskets = sortedBaskets(ctx).filter((b) => isPlanBasket(b) || b.id === ed.basket);
-  let h = '<div class="grab"></div><h2>' + (ed.id ? 'Edytuj płatność' : 'Nowa płatność') + '</h2>';
+  let h = '<div class="grab"></div>' + backTop('edit-close') + '<h2>' + (ed.id ? 'Edytuj płatność' : 'Nowa płatność') + '</h2>';
   h += field('Nazwa', '<input class="desc" type="text" data-input="edit-name" value="' + esc(ed.name) + '" maxlength="80" autocomplete="off" autocapitalize="sentences" placeholder="np. Czynsz" aria-label="Nazwa płatności">');
   h += field('Kwota (zł)', '<input class="desc num" type="text" inputmode="decimal" data-input="edit-amt" value="' + esc(ed.amt) + '" autocomplete="off" placeholder="0,00" aria-label="Kwota">');
   h += field('Koszyk', '<div class="seg">' + baskets.map((b) =>
@@ -163,7 +163,7 @@ const KIND_CHOICES = [
 function renderBasketEditor(ctx) {
   const ed = ctx.ui.edit;
   const goal = ed.kind === 'outside';
-  let h = '<div class="grab"></div><h2>' + (goal ? (ed.id ? 'Edytuj cel' : 'Nowy cel oszczędzania') : (ed.id ? 'Edytuj koszyk' : 'Nowy koszyk')) + '</h2>';
+  let h = '<div class="grab"></div>' + backTop('edit-close') + '<h2>' + (goal ? (ed.id ? 'Edytuj cel' : 'Nowy cel oszczędzania') : (ed.id ? 'Edytuj koszyk' : 'Nowy koszyk')) + '</h2>';
   if (!ed.id) {
     h += '<div class="chipwrap">' + KIND_CHOICES.map((k) =>
       '<button type="button" class="chip' + (ed.kind === k[0] ? ' on' : '') + '" data-act="edit-kind" data-k="' + k[0] + '">' + k[1] + '</button>').join('') + '</div>' +

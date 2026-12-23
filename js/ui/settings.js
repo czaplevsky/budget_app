@@ -11,8 +11,9 @@ import { renderBasketSections, renderPlanSections } from './plans.js';
 import { startPanelHtml } from './start.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
+import { screenInfo } from './screen.js';
 
-export const APP_VERSION = 'F8 · 2026-12';
+export const APP_VERSION = 'F9 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 
@@ -212,7 +213,7 @@ export function renderSettings(ctx) {
   h += '<div class="sec">Dane</div><div class="card list">' +
     row('cloud', 'Chmura', info.text, info.cls, 'syncStat') +
     row('backup', 'Kopia i eksport', s.lastBackupAt ? fmtWhen(s.lastBackupAt) : 'nigdy', '') + '</div>';
-  return h + '<div class="note-s num" style="text-align:center;margin-top:24px">Koszyki ' + APP_VERSION + '</div>';
+  return h + '<div class="note-s num" style="text-align:center;margin-top:24px">Koszyki ' + APP_VERSION + ' · ekran ' + screenInfo() + '</div>';
 }
 
 // '1 odczyt', '2 odczyty', '5 odczytów', '12 odczytów', '22 odczyty'

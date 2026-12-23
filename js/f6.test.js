@@ -339,3 +339,22 @@ const summaryEl = document.getElementById('summary');
 summaryEl.textContent = p + '/' + t + ' PASS (F6: ' + passed + '/' + total + ')';
 summaryEl.className = p === t ? 'ok' : 'bad';
 window.__testResult = { ...prev, passed: p, total: t, f6: { passed, total } };
+
+// F9: brakująca wysokość okna na iPhonie (dolny pasek nad krawędzią ekranu)
+{
+  const { screenGap } = await import('./ui/screen.js');
+  const ios = { standalone: true, iw: 402, ih: 812, sw: 402, sh: 874 };
+  const cases = [
+    [screenGap(ios), 62, 'brakuje strefy zegara'],
+    [screenGap({ ...ios, ih: 874 }, 62), 0, 'pelne okno: bez poprawki'],
+    [screenGap({ ...ios, ih: 480 }, 62), 62, 'klawiatura nie zmienia poprawki'],
+    [screenGap({ ...ios, iw: 874, ih: 402 }, 62), 0, 'poziomo: bez poprawki'],
+    [screenGap({ ...ios, standalone: false }, 62), 0, 'zwykla przegladarka: bez poprawki'],
+  ];
+  const ok = cases.filter(([a, b]) => a === b).length;
+  cases.forEach(([a, b, n]) => { if (a !== b) console.error('F9 ' + n + ': ' + a + ' zamiast ' + b); });
+  const r = window.__testResult;
+  window.__testResult = { ...r, passed: r.passed + ok, total: r.total + cases.length, f9: { passed: ok, total: cases.length } };
+  summaryEl.textContent = window.__testResult.passed + '/' + window.__testResult.total + ' PASS (F9: ' + ok + '/' + cases.length + ')';
+  summaryEl.className = window.__testResult.passed === window.__testResult.total ? 'ok' : 'bad';
+}

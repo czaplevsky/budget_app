@@ -1,6 +1,7 @@
 // Kopia, eksport CSV, wczytanie kopii. Wspólne dla Ustawień, banera na ekranie głównym i powitania.
 import { exportBackup, exportCsv, shareFile, importBackup, setSetting } from '../db.js';
 import { showToast } from './toast.js';
+import { ICON } from './util.js';
 
 // Appka z ekranu początkowego: <a download> nie daje pewności, że plik trafił do Plików.
 function isStandalone() {
@@ -23,6 +24,7 @@ function showCopyFallback(ctx, text) {
   box.style.cssText = 'position:absolute;inset:0;z-index:95;background:var(--bg);display:flex;flex-direction:column;gap:12px;' +
     'padding:calc(var(--sat) + 16px) 16px calc(var(--sab) + 16px)';
   box.innerHTML =
+    '<button type="button" class="back" data-bk="close" style="align-self:flex-start">' + ICON.back + 'Wróć</button>' +
     '<h2 style="margin:0;font-size:22px">Kopia do skopiowania</h2>' +
     '<p style="margin:0;color:var(--muted);font-size:15px">Zapis pliku się nie udał. Skopiuj treść kopii i wklej ją np. do Notatek albo do pliku w Plikach. Wczytasz ją w Ustawieniach przez „Wklej kopię”.</p>' +
     '<textarea readonly style="flex:1;min-height:120px;width:100%;background:var(--surface);color:var(--muted);border:1px solid var(--line);border-radius:12px;padding:10px;font:12px ui-monospace,monospace"></textarea>' +

@@ -16,6 +16,7 @@ import * as plans from './ui/plans.js';
 import * as start from './ui/start.js';
 import * as cash from './ui/cash.js';
 import { initSync } from './sync.js';
+import { initScreen } from './ui/screen.js';
 
 const ui = {
   tab: 'home',        // home | hist | month | set
@@ -185,6 +186,7 @@ function registerSW() {
 }
 
 async function boot() {
+  initScreen();
   initToast();
   registerSW();
   try {

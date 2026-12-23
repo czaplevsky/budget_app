@@ -1,7 +1,7 @@
 // Płatności planowane: potwierdzanie, pomijanie, okno "Następna płatność".
 import { saveEntry, deleteEntry, setOccState, saveSchedule } from '../db.js';
 import { fmtMoney, addDays } from '../format.js';
-import { esc, dm, nowIso } from './util.js';
+import { esc, backTop, dm, nowIso } from './util.js';
 import { showToast } from './toast.js';
 
 export function findOcc(ctx, occId) {
@@ -62,7 +62,7 @@ export function renderDialog(ctx) {
   // nie przerysowuj, gdy okno już otwarte (zachowaj pole daty)
   if (!el.classList.contains('on') || el.dataset.key !== n.basket + '|' + n.name + '|' + n.nextAfterDays) {
     el.innerHTML =
-      '<div class="grab"></div><h2>' + esc(n.title) + '</h2>' +
+      '<div class="grab"></div>' + backTop('next-cancel') + '<h2>' + esc(n.title) + '</h2>' +
       '<p>Zaplanować kolejną płatność <b>' + esc(n.name) + '</b> na <b class="num">' + fmtMoney(n.amount) +
       '</b> za ' + n.nextAfterDays + ' dni?</p>' +
       '<div class="srow" style="padding:0 0 12px;border:0"><span class="nm">Data płatności</span>' +
