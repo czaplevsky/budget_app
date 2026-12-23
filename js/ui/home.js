@@ -1,6 +1,7 @@
 // Ekran "Koszyki": baner kopii, hero, do potwierdzenia, kafelki, rachunki i konto (zwijane), oszczędności.
 import { fmtMoney, monthName } from '../format.js';
-import { esc, ICON, plural, dm, pct, statusCls, isPlan, barHtml, SRC_SHORT } from './util.js';
+import { usageBar, usageLegend, slip, printSlip } from './steel.js';
+import { esc, ICON, plural, dm, statusCls, isPlan, barHtml, SRC_SHORT } from './util.js';
 import { backupNow } from './backup.js';
 import { getStatus } from '../sync.js';
 
@@ -115,7 +116,7 @@ function dueHtml(ctx) {
   const names = {};
   data.baskets.forEach((b) => { names[b.id] = b.name; });
   const sum = due.reduce((n, o) => n + o.amount, 0);
-  const head = '<span class="f1"><span>' + (due.length === 1 ? 'Zapłacone? ' + esc(due[0].name) : 'Do potwierdzenia: ' + due.length) + '</span><b>' + fmtMoney(sum) + '</b></span>';
+  const head = '<span class="f1"><span>Stałe do potwierdzenia</span><b>' + fmtMoney(sum) + '</b></span><span class="f2 names">' + due.map((o) => esc(o.name)).join(', ') + '</span>';
   let body = '';
   due.forEach((o) => {
     body += '<div class="due"><div class="d1"><span class="nm">' + esc(o.name) + '</span><span class="am">' + fmtMoney(o.amount) + '</span></div>' +
@@ -135,7 +136,7 @@ function savingHtml(b) {
   return '<button type="button" class="sav num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
     '<span class="s1"><span class="nm">' + esc(b.name) + '</span><span class="sv"><b>' + (has ? fmtMoney(s.balance, { round: true }) : 'ustaw stan') + '</b>' +
     (s.goal ? ' z ' + fmtMoney(s.goal, { round: true }) : '') + '</span></span>' +
-    (s.goal && has ? '<span class="meter sv"><i style="width:' + pct(s.balance, s.goal) + '%"></i></span>' : '') + '</button>';
+    (s.goal && has ? usageBar(s.balance, s.goal, null, 'goal') : '') + '</button>';
 }
 
 const secAdd = (label, k, aria) => '<div class="sech"><h2>' + label + '</h2><button type="button" data-act="xb-add" data-k="' + k + '" aria-label="' + aria + '">' + ICON.plus + 'Dodaj</button></div>';
@@ -144,7 +145,14 @@ export function renderHome(ctx) {
   const { ms, data } = ctx;
   const t = ms.totals;
   const d = t.daily;
-  let h = '<div class="hh"><h1>' + esc(monthName(ms.ym)) + '</h1><span class="num">' + (ms.daysLeft === 1 ? 'ostatni dzień' : 'jeszcze ' + ms.daysLeft + ' ' + plural(ms.daysLeft)) + '</span></div>';
+  // plan do dziś: suma tempa koszyków codziennych; dodatkowe nie mają tempa, więc nie zawyżają ani nie zaniżają
+  const inHero = ms.baskets.filter((b) => b.kind === 'daily' || b.kind === 'extra');
+  const pace = inHero.reduce((n, b) => n + (b.pace != null ? b.pace : Math.min(b.spent, b.limit || 0)), 0);
+  let h = slip('<div class="pt"><h1>' + esc(monthName(ms.ym)) + '</h1><span>' + (ms.daysLeft === 1 ? 'ostatni dzień' : 'jeszcze ' + ms.daysLeft + ' ' + plural(ms.daysLeft)) + '</span></div>' +
+    '<div class="eyebrow">Do wydania</div><div class="big' + (d.remaining < 0 ? ' neg' : '') + '">' + fmtMoney(d.remaining) + '</div>' +
+    (t.perDay == null ? '' : '<div class="sub">na dziś ok. <b>' + fmtMoney(t.perDay, { round: true }) + '</b></div>') +
+    usageBar(d.spent, d.limit, pace) +
+    '<div class="pl"><span>wydane</span><i></i><b>' + fmtMoney(d.spent, { round: true }) + ' z ' + fmtMoney(d.limit, { round: true }) + '</b></div>');
 
   if (needsBackup(data)) {
     const last = data.settings && data.settings.lastBackupAt;
@@ -152,16 +160,10 @@ export function renderHome(ctx) {
       '<span>Zrób kopię<small>' + (last ? 'ostatnia ponad tydzień temu, stuknij żeby zapisać' : 'jeszcze nie było kopii, stuknij żeby zapisać') + '</small></span></button>';
   }
 
-  // hero: jedna liczba i jedna pomocnicza
-  h += '<div class="hero num"><div class="eyebrow">Do wydania</div>' +
-    '<div class="big' + (d.remaining < 0 ? ' neg' : '') + '">' + fmtMoney(d.remaining) + '</div>' +
-    (t.perDay == null ? '' : '<div class="sub">na dziś ok. <b>' + fmtMoney(t.perDay, { round: true }) + '</b></div>') +
-    '<div class="meter"><i style="width:' + pct(d.spent, d.limit) + '%"></i></div></div>';
-
   h += dueHtml(ctx);
 
   h += secAdd('Koszyki', 'daily', 'Dodaj koszyk') + '<div class="tiles">' +
-    ms.baskets.filter((b) => b.kind !== 'outside').map(tileHtml).join('') + '</div>';
+    ms.baskets.filter((b) => b.kind !== 'outside').map(tileHtml).join('') + '</div>' + usageLegend('all');
 
   const money = payHtml(ctx) + cashHtml(ctx);
   if (money) h += '<div class="sech"><h2>Rachunki i konto</h2></div>' + money;
@@ -177,7 +179,7 @@ export const actions = {
     ctx.ui.basket = el.dataset.id;
     ctx.render();
     const d = document.getElementById('detail');
-    if (d) d.scrollTop = 0;
+    if (d) { d.scrollTop = 0; printSlip(d); }
   },
   async 'backup-now'(el, ctx) { await backupNow(ctx); },
   'home-fold'(el, ctx) {

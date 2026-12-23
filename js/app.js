@@ -3,6 +3,7 @@ import { openDb, loadAll, requestPersist, isPersisted } from './db.js';
 import { monthState, monthsWithData, cashState } from './calc.js';
 import { todayYmd, monthOf } from './format.js';
 import { initToast, showToast } from './ui/toast.js';
+import { printSlip } from './ui/steel.js';
 import * as home from './ui/home.js';
 import * as basket from './ui/basket.js';
 import * as sheet from './ui/sheet.js';
@@ -125,6 +126,7 @@ const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, o
     ui.basket = null;
     ui.setPage = null;
     render();
+    printSlip($(VIEWS[t]));
   },
 });
 const changes = Object.assign({}, sheet.changes, occ.changes, settings.changes, plans.changes, cash.changes);

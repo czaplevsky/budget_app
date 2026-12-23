@@ -1,15 +1,9 @@
-// Miesiąc: tabela koszyk/limit/wydane/różnica z paskiem, tabela "Wg źródła".
+// Miesiąc: podsumowanie na paragonie, każdy koszyk jako osobna karta, skąd zapłacone.
 import { fmtMoney, monthLabel, monthOf } from '../format.js';
 import { monthsWithData } from '../calc.js';
-import { esc, ICON, SOURCES, SRC_LABEL, pct, monthHead } from './util.js';
+import { usageBar, usageLegend, line } from './steel.js';
+import { esc, ICON, SOURCES, SRC_LABEL, monthHead } from './util.js';
 import { csvNow } from './backup.js';
-
-const N = { noUnit: true };
-
-function diffCell(g) {
-  if (g === 0) return '<td class="num pos">0,00</td>';
-  return '<td class="num ' + (g < 0 ? 'neg' : 'pos') + '">' + fmtMoney(g, { sign: true, noUnit: true }) + '</td>';
-}
 
 export function renderMonth(ctx) {
   const { data, ui, today } = ctx;
@@ -21,35 +15,40 @@ export function renderMonth(ctx) {
   const newer = i > 0 ? months[i - 1] : null;
   const t = ms.totals;
 
-  let h = monthHead('Miesiąc', monthLabel(ym), 'month-go', older, newer);
+  const left = t.limitAll - t.spentAll;
+  let h = monthHead('Miesiąc', monthLabel(ym), 'month-go', older, newer,
+    line('limity', fmtMoney(t.limitAll)) + line('wydane', fmtMoney(t.spentAll)) + line(left < 0 ? 'ponad limity' : 'zostało', fmtMoney(Math.abs(left)), 'sum' + (left < 0 ? ' neg' : '')));
 
+  const now = ym === monthOf(today);
   const inLimits = ms.baskets.filter((b) => b.kind !== 'outside');
   const outside = ms.baskets.filter((b) => b.kind === 'outside');
+  const card = (name, right, cls, bar, foot) => '<div class="mc num"><div class="m1"><span class="nm">' + esc(name) + '</span><b class="' + cls + '">' + right + '</b></div>' + bar + '<div class="m2">' + foot + '</div></div>';
 
-  let rows = '';
+  h += '<div class="sec">Koszyki</div><div class="stack">';
   inLimits.forEach((b) => {
-    rows += '<tr><td>' + esc(b.name) + '</td><td class="num">' + fmtMoney(b.limit || 0, { noUnit: true, round: 'auto' }) + '</td><td class="num">' +
-      fmtMoney(b.spent, N) + '</td>' + diffCell(b.remaining == null ? 0 : b.remaining) + '</tr>' +
-      '<tr class="br"><td colspan="4"><div class="bar ' + (b.spent > (b.limit || 0) ? 'bad' : 'neu') + '"><i style="width:' + pct(b.spent, b.limit || 0) + '%"></i></div></td></tr>';
+    const lim = b.limit || 0;
+    const rest = b.remaining == null ? 0 : b.remaining;
+    const plan = !now ? null : b.kind === 'fixed' || b.kind === 'planned' ? (b.planned ? b.spent + b.planned : null) : b.pace;
+    h += card(b.name, (rest < 0 ? 'ponad limit ' : 'zostało ') + fmtMoney(Math.abs(rest)), rest < 0 ? 'neg' : '',
+      usageBar(b.spent, lim, plan, b.kind === 'fixed' || b.kind === 'planned' ? 'plan' : ''),
+      'wydane ' + fmtMoney(b.spent) + (lim ? ' z ' + fmtMoney(lim, { round: 'auto' }) : ', bez limitu'));
   });
-  rows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(t.limitAll, { noUnit: true, round: 'auto' }) + '</td><td class="num">' +
-    fmtMoney(t.spentAll, N) + '</td>' + diffCell(t.limitAll - t.spentAll) + '</tr>';
-  outside.forEach((b) => {
-    rows += '<tr class="off"><td>' + esc(b.name) + ' (poza limitami)</td><td class="num">–</td><td class="num">' + fmtMoney(b.spent, N) + '</td><td class="num">–</td></tr>';
-  });
-  h += '<div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Koszyk</th><th>Limit</th><th>Wydane</th><th>Różnica</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  h += '</div>' + (now ? usageLegend('all') : usageLegend('extra'));
+
+  if (outside.length) {
+    h += '<div class="sec">Wydane z oszczędności</div><div class="stack">' +
+      outside.map((b) => '<div class="mc num"><div class="m1"><span class="nm">' + esc(b.name) + '</span><b>' + fmtMoney(b.spent) + '</b></div></div>').join('') + '</div>';
+  }
 
   // wg źródła
   let total = 0;
-  let srows = '';
+  h += '<div class="sec">Skąd zapłacone</div><div class="stack two">';
   SOURCES.forEach((s) => {
     const v = (t.bySource && t.bySource[s]) || 0;
     total += v;
-    srows += '<tr' + (s === 'kredyt' ? ' class="cc"' : '') + '><td>' + esc(SRC_LABEL[s]) + '</td><td class="num">' + fmtMoney(v) + '</td></tr>';
+    h += '<div class="mc num' + (s === 'kredyt' && v > 0 ? ' cc' : '') + '"><span class="nm">' + esc(SRC_LABEL[s]) + '</span><b>' + fmtMoney(v) + '</b></div>';
   });
-  srows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(total) + '</td></tr>';
-  h += '<div class="sec">Wg źródła</div><div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Źródło</th><th>Wydane</th></tr></thead><tbody>' + srows + '</tbody></table></div>';
-  h += '<div class="note-s">Razem z wydatkami z oszczędności. Kartę trzeba jeszcze spłacić.</div>';
+  h += '</div><div class="note-s num">Razem ' + fmtMoney(total) + ', także z oszczędności. Kartę trzeba jeszcze spłacić.</div>';
 
   // poza budżetem: wpisy, które nie wchodzą do żadnej z powyższych sum
   const nb = t.nonBudget;

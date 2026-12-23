@@ -1,6 +1,7 @@
 // Szczegóły koszyka (panel wsuwany z prawej).
 import { fmtMoney, monthName } from '../format.js';
-import { esc, ICON, pct, statusCls, isPlan, barHtml, entryRow, dm, SRC_SHORT } from './util.js';
+import { usageBar, usageLegend } from './steel.js';
+import { esc, ICON, statusCls, isPlan, barHtml, entryRow, dm, SRC_SHORT } from './util.js';
 
 function verdict(b) {
   const cls = statusCls(b);
@@ -14,11 +15,11 @@ function verdict(b) {
     } else if (b.status === 'warn' && b.kind === 'extra') {
       msg = 'Wykorzystane ponad 80% limitu: ' + m(b.spent) + ' z ' + m(b.limit) + '.';
     } else if (b.status === 'warn') {
-      msg = 'Powyżej tempa o ' + m(b.spent - b.pace) + '. Jeszcze w limicie.';
+      msg = 'Powyżej planu do dziś o ' + m(b.spent - b.pace) + '. Jeszcze w limicie.';
     } else if (b.kind === 'extra') {
       msg = 'W limicie: wydane ' + m(b.spent) + ' z ' + m(b.limit) + '.';
     } else {
-      msg = 'W tempie: wydane ' + m(b.spent) + ' przy normie do dziś ' + m(b.pace || 0) + '.';
+      msg = 'Zgodnie z planem: wydane ' + m(b.spent) + ' z planowanych do dziś ' + m(b.pace || 0) + '.';
     }
     if (b.weekend) {
       msg += ' Ten weekend: ' + fmtMoney(b.weekend.spent, { round: true, noUnit: true }) +
@@ -71,25 +72,25 @@ export function renderDetail(ctx) {
 
   if (b.kind === 'outside') {
     const s = b.saving;
-    h += '<div class="dh neu num"><div class="eyebrow">Odłożone</div>' +
+    h += '<div class="slip"><div class="slot"></div><div class="dh paper neu num"><div class="eyebrow">Odłożone</div>' +
       '<div class="rest" style="color:var(--ink)">' + (s.balance == null ? '–' : fmtMoney(s.balance)) + '</div>' +
-      (s.goal && s.balance != null ? '<div class="bar neu"><i style="width:' + pct(s.balance, s.goal) + '%"></i></div>' : '') +
+      (s.goal && s.balance != null ? usageBar(s.balance, s.goal, null, 'goal') : '') +
       '<div class="scale"><span>' + (s.goal ? 'cel ' + fmtMoney(s.goal, { round: 'auto' }) : 'bez kwoty celu') + '</span>' +
       '<span>' + (s.goal && s.balance != null ? (s.balance >= s.goal ? 'uzbierane' : 'brakuje ' + fmtMoney(s.goal - s.balance)) : '') + '</span></div>' +
       (s.balance == null ? '<div class="verdict neu">Ustaw stan przyciskiem „Edytuj”.</div>' : '') +
-      '<div class="scale mon"><span>w tym miesiącu</span><span>wpłacone ' + fmtMoney(b.deposited) + ' · wydane ' + fmtMoney(b.spent) + '</span></div></div>' +
+      '<div class="scale mon"><span>w tym miesiącu</span><span>wpłacone ' + fmtMoney(b.deposited) + ' · wydane ' + fmtMoney(b.spent) + '</span></div></div></div>' +
       ('<button type="button" class="btn pri block" data-act="saving-add" data-id="' + esc(b.id) + '" style="margin-top:12px">Odłóż na ten cel</button>');
   } else {
     const plan = isPlan(b);
     const cls = statusCls(b);
-    h += '<div class="dh ' + cls + ' num"><div class="eyebrow">Zostało</div>' +
+    h += '<div class="slip"><div class="slot"></div><div class="dh paper ' + cls + ' num"><div class="eyebrow">Zostało</div>' +
       '<div class="rest" style="color:' + (plan && cls === 'neu' ? 'var(--ink)' : 'var(--c)') + '">' + fmtMoney(b.remaining) + '</div>' +
-      barHtml(b) +
+      barHtml(b) + ((b.limit || 0) > 0 ? usageLegend(plan ? 'plan' : b.pace == null ? 'extra' : '') : '') +
       '<div class="stats"><div>Limit<b>' + fmtMoney(b.limit || 0, { round: 'auto' }) + '</b></div><div>Wydane<b>' + fmtMoney(b.spent) + '</b></div>' +
       (b.kind === 'extra'
         ? '<div>Zakres<b style="font-size:14px;white-space:normal">' + esc(rangeText((ctx.data.baskets || []).find((x) => x.id === b.id) || b)) + '</b></div></div>'
-        : '<div>' + (plan ? 'Zaplanowane' : 'Tempo na dziś') + '<b>' + fmtMoney(plan ? (b.planned || 0) : (b.pace || 0)) + '</b></div></div>') +
-      verdict(b) + '</div>';
+        : '<div>' + (plan ? 'Zaplanowane' : 'Plan do dziś') + '<b>' + fmtMoney(plan ? (b.planned || 0) : (b.pace || 0)) + '</b></div></div>') +
+      verdict(b) + '</div></div>';
   }
 
   const dep = b.deposits || [];

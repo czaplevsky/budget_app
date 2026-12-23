@@ -1,4 +1,4 @@
-const VERSION = 'koszyki-v4';
+const VERSION = 'koszyki-v5';
 
 const ASSETS = [
   './',
@@ -16,6 +16,7 @@ const ASSETS = [
   './js/usage.js',
   './js/starter.js',
   './js/ui/util.js',
+  './js/ui/steel.js',
   './js/ui/toast.js',
   './js/ui/backup.js',
   './js/ui/occ.js',

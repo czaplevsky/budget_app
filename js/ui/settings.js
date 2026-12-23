@@ -1,5 +1,6 @@
 // Ustawienia: lista działów i podstrony (ctx.ui.setPage): koszyki, oszczędności, płatności, czat AI, chmura, kopia, wczytanie, CSV, status przechowywania.
 import { fmtMoney } from '../format.js';
+import { slip, line } from './steel.js';
 import { esc, ICON, fmtStamp } from './util.js';
 import { backupNow, csvNow, importText, importFile } from './backup.js';
 import { showToast } from './toast.js';
@@ -11,7 +12,7 @@ import { startPanelHtml } from './start.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
 
-export const APP_VERSION = 'F7 · 2026-12';
+export const APP_VERSION = 'F8 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 
@@ -199,7 +200,8 @@ export function renderSettings(ctx) {
   const cloud = getStatus();
   const info = cloud.configured ? syncInfo(cloud) : { text: 'nie połączona', cls: '' };
   const ai = getAi();
-  let h = '<div class="hh"><h1>Ustawienia</h1></div>';
+  let h = slip('<div class="pt"><span>Koszyki</span><span>' + APP_VERSION.split(' ')[0] + '</span></div><h1 class="ph1">Ustawienia</h1>' +
+    line('chmura', cloud.configured ? (info.cls === 'good' ? 'połączona' : info.text) : 'nie połączona') + line('kopia', s.lastBackupAt ? fmtWhen(s.lastBackupAt) : 'nigdy'));
   h += '<div class="card list"><button type="button" class="srow srowb nav" data-act="open-cash"><span class="nm">Konto i karta</span>' +
     '<span class="val num' + (kset && kc.balance < 0 ? ' neg' : '') + '">' + (kset ? fmtMoney(kc.balance) : 'nie ustawiono') + '</span>' + ICON.fwd + '</button>' +
     row('baskets', 'Koszyki i limity', String(live.length - goals)) +

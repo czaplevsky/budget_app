@@ -14,6 +14,7 @@ export function esc(s) {
 
 export function nowIso() { return new Date().toISOString(); }
 
+import { usageBar, slip } from './steel.js';
 export function pct(a, b) {
   if (!b || b <= 0) return a > 0 ? 100 : 0;
   return Math.max(0, Math.min(100, (a / b) * 100));
@@ -86,16 +87,9 @@ export function statusCls(b) {
 export function isPlan(b) { return b.kind === 'fixed' || b.kind === 'planned'; }
 
 export function barHtml(b) {
-  const cls = statusCls(b);
   const lim = b.limit || 0;
-  if (isPlan(b)) {
-    const paid = pct(b.spent, lim);
-    const pl = pct(b.spent + (b.planned || 0), lim);
-    return '<div class="bar ' + cls + '"><i class="pl" style="width:' + pl + '%"></i><i style="width:' + paid + '%"></i></div>';
-  }
-  const tick = lim > 0 && b.pace != null ? Math.max(0, Math.min(100, (b.pace / lim) * 100)) : 0;
-  return '<div class="bar ' + cls + '"><i style="width:' + pct(b.spent, lim) + '%"></i>' +
-    (lim > 0 && b.pace ? '<span class="tick" style="left:' + tick + '%"></span>' : '') + '</div>';
+  if (isPlan(b)) return usageBar(b.spent, lim, b.planned ? b.spent + b.planned : null, 'plan');
+  return usageBar(b.spent, lim, b.pace);
 }
 
 export function ringHtml(b) {
@@ -150,8 +144,8 @@ export function entryRow(e, basketName, showBasket, hideDate) {
 
 function shortDate(ymd) { return fmtDateShort(ymd); }
 
-// Nagłówek ekranu z przełącznikiem miesiąca w tej samej linii (Historia, Miesiąc).
-export function monthHead(title, label, act, older, newer) {
+// Nagłówek Historii i Miesiąca: paragon z przełącznikiem miesiąca i liniami podsumowania.
+export function monthHead(title, label, act, older, newer, lines) {
   const btn = (ym, icon, aria) => '<button type="button" data-act="' + act + '" data-ym="' + (ym || '') + '"' + (ym ? '' : ' disabled') + ' aria-label="' + aria + '">' + icon + '</button>';
-  return '<div class="hh mh"><h1>' + title + '</h1><div class="msw">' + btn(older, ICON.back, 'Starszy miesiąc') + '<b>' + esc(label) + '</b>' + btn(newer, ICON.fwd, 'Nowszy miesiąc') + '</div></div>';
+  return slip('<div class="pt"><span>' + title + '</span></div><div class="pm">' + btn(older, ICON.back, 'Starszy miesiąc') + '<h1>' + esc(label) + '</h1>' + btn(newer, ICON.fwd, 'Nowszy miesiąc') + '</div>' + (lines || ''));
 }
