@@ -48,22 +48,25 @@ function basketDesc(b) {
   return b.weekendLimit ? 'na weekend ' + fmtMoney(b.weekendLimit, { round: 'auto' }) : (b.hint || '');
 }
 
-export function renderBasketSections(ctx) {
+// part: 'baskets' (koszyki i limity) albo 'savings' (cele oszczędzania)
+export function renderBasketSections(ctx, part) {
   const list = sortedBaskets(ctx).filter((b) => !b.deleted);
   const row = (b, small, val) => '<button type="button" class="srow srowb" data-act="xb-edit" data-id="' + esc(b.id) + '">' +
     '<span class="nm">' + esc(b.name) + (small ? '<small>' + esc(small) + '</small>' : '') + '</span><span class="val num">' + val + '</span></button>';
-  let h = '<div class="sec">Koszyki i limity</div><div class="card list">';
+  let h = '<div class="card list">';
+  if (part === 'savings') {
+    list.filter((b) => b.kind === 'outside').forEach((b) => {
+      const s = savingState(b, ctx.data.entries, ctx.data.settings || {});
+      h += row(b, s.goal ? 'cel ' + fmtMoney(s.goal, { round: 'auto' }) : 'bez kwoty celu', s.balance == null ? 'nie ustawiono' : fmtMoney(s.balance));
+    });
+    h += '<div class="sbtn"><button type="button" class="btn sec2 block" data-act="xb-add" data-k="outside">Dodaj cel oszczędzania</button></div></div>';
+    h += '<div class="note-s">Oszczędności nie wchodzą do limitów miesiąca.</div>';
+    return h;
+  }
   list.filter((b) => b.kind !== 'outside').forEach((b) => {
     h += row(b, basketDesc(b), b.kind === 'planned' ? 'automat' : fmtMoney(b.limit || 0));
   });
   h += '<div class="sbtn"><button type="button" class="btn sec2 block" data-act="xb-add" data-k="daily">Dodaj koszyk</button></div></div>';
-  h += '<div class="sec">Oszczędności</div><div class="card list">';
-  list.filter((b) => b.kind === 'outside').forEach((b) => {
-    const s = savingState(b, ctx.data.entries, ctx.data.settings || {});
-    h += row(b, s.goal ? 'cel ' + fmtMoney(s.goal, { round: 'auto' }) : 'bez kwoty celu', s.balance == null ? 'nie ustawiono' : fmtMoney(s.balance));
-  });
-  h += '<div class="sbtn"><button type="button" class="btn sec2 block" data-act="xb-add" data-k="outside">Dodaj cel oszczędzania</button></div></div>';
-  h += '<div class="note-s">Oszczędności nie wchodzą do limitów miesiąca.</div>';
   return h;
 }
 
@@ -83,7 +86,7 @@ export function renderPlanSections(ctx) {
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
 
-  let h = '<div class="sec">Płatności stałe i planowane</div><div class="card list">';
+  let h = '<div class="card list">';
   if (!scheds.length) h += '<div class="srow"><span class="nm"><small>Brak płatności. Dodaj pierwszą poniżej.</small></span></div>';
   scheds.forEach((s) => {
     h += '<button type="button" class="srow srowb" data-act="plan-edit" data-id="' + esc(s.id) + '">' +

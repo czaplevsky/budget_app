@@ -1,7 +1,7 @@
-// Miesiąc: tabela koszyk/limit/wydane/różnica, słupki, tabela "Wg źródła".
+// Miesiąc: tabela koszyk/limit/wydane/różnica z paskiem, tabela "Wg źródła".
 import { fmtMoney, monthLabel, monthOf } from '../format.js';
 import { monthsWithData } from '../calc.js';
-import { esc, ICON, SOURCES, SRC_LABEL } from './util.js';
+import { esc, ICON, SOURCES, SRC_LABEL, pct, monthHead } from './util.js';
 import { csvNow } from './backup.js';
 
 const N = { noUnit: true };
@@ -21,10 +21,7 @@ export function renderMonth(ctx) {
   const newer = i > 0 ? months[i - 1] : null;
   const t = ms.totals;
 
-  let h = '<h1 class="large">Miesiąc</h1>';
-  h += '<div class="msw"><button type="button" data-act="month-go" data-ym="' + (older || '') + '"' + (older ? '' : ' disabled') + ' aria-label="Starszy miesiąc">' + ICON.back + '</button>' +
-    '<b>' + esc(monthLabel(ym)) + '</b>' +
-    '<button type="button" data-act="month-go" data-ym="' + (newer || '') + '"' + (newer ? '' : ' disabled') + ' aria-label="Nowszy miesiąc">' + ICON.fwd + '</button></div>';
+  let h = monthHead('Miesiąc', monthLabel(ym), 'month-go', older, newer);
 
   const inLimits = ms.baskets.filter((b) => b.kind !== 'outside');
   const outside = ms.baskets.filter((b) => b.kind === 'outside');
@@ -32,7 +29,8 @@ export function renderMonth(ctx) {
   let rows = '';
   inLimits.forEach((b) => {
     rows += '<tr><td>' + esc(b.name) + '</td><td class="num">' + fmtMoney(b.limit || 0, { noUnit: true, round: 'auto' }) + '</td><td class="num">' +
-      fmtMoney(b.spent, N) + '</td>' + diffCell(b.remaining == null ? 0 : b.remaining) + '</tr>';
+      fmtMoney(b.spent, N) + '</td>' + diffCell(b.remaining == null ? 0 : b.remaining) + '</tr>' +
+      '<tr class="br"><td colspan="4"><div class="bar ' + (b.spent > (b.limit || 0) ? 'bad' : 'neu') + '"><i style="width:' + pct(b.spent, b.limit || 0) + '%"></i></div></td></tr>';
   });
   rows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(t.limitAll, { noUnit: true, round: 'auto' }) + '</td><td class="num">' +
     fmtMoney(t.spentAll, N) + '</td>' + diffCell(t.limitAll - t.spentAll) + '</tr>';
@@ -40,21 +38,6 @@ export function renderMonth(ctx) {
     rows += '<tr class="off"><td>' + esc(b.name) + ' (poza limitami)</td><td class="num">–</td><td class="num">' + fmtMoney(b.spent, N) + '</td><td class="num">–</td></tr>';
   });
   h += '<div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Koszyk</th><th>Limit</th><th>Wydane</th><th>Różnica</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
-
-  // słupki limit vs wydane
-  let mx = 1;
-  inLimits.forEach((b) => { mx = Math.max(mx, b.limit || 0, b.spent || 0); });
-  h += '<div class="sec">Limit a wydane</div><div class="card ch num"><div class="legend">' +
-    '<span><i style="background:var(--line-strong)"></i>Limit</span><span><i style="background:var(--accent)"></i>Wydane</span><span><i style="background:var(--bad)"></i>Ponad limit</span></div>';
-  inLimits.forEach((b) => {
-    const lim = b.limit || 0;
-    const s = Math.max(0, b.spent || 0);
-    h += '<div class="cr"><div class="cn">' + esc(b.name) + '</div>' +
-      '<div class="cb"><div class="t"><i style="width:' + (lim / mx) * 100 + '%;background:var(--line-strong)"></i></div><span class="v">limit ' + fmtMoney(lim, { noUnit: true, round: 'auto' }) + '</span></div>' +
-      '<div class="cb"><div class="t"><i style="width:' + (s / mx) * 100 + '%;background:' + (s > lim ? 'var(--bad)' : 'var(--accent)') + '"></i></div>' +
-      '<span class="v" style="color:var(--ink);font-weight:600">wydane ' + fmtMoney(s, N) + '</span></div></div>';
-  });
-  h += '</div>';
 
   // wg źródła
   let total = 0;
@@ -66,7 +49,7 @@ export function renderMonth(ctx) {
   });
   srows += '<tr class="tot"><td>Razem</td><td class="num">' + fmtMoney(total) + '</td></tr>';
   h += '<div class="sec">Wg źródła</div><div class="card num" style="padding:0 0 8px;overflow:hidden"><table class="tbl"><thead><tr><th>Źródło</th><th>Wydane</th></tr></thead><tbody>' + srows + '</tbody></table></div>';
-  h += '<div class="note-s">Liczone łącznie z wydatkami z oszczędności. Karta kredytowa jest wyróżniona, bo te pieniądze trzeba jeszcze spłacić.</div>';
+  h += '<div class="note-s">Razem z wydatkami z oszczędności. Kartę trzeba jeszcze spłacić.</div>';
 
   // poza budżetem: wpisy, które nie wchodzą do żadnej z powyższych sum
   const nb = t.nonBudget;
@@ -79,7 +62,7 @@ export function renderMonth(ctx) {
     if (parts.length) h += '<div class="note-s num">Poza budżetem w miesiącu: ' + parts.join(', ') + '.</div>';
   }
 
-  h += '<button type="button" class="primary" data-act="csv">' + ICON.down + 'Eksportuj CSV</button>';
+  h += '<button type="button" class="btn sec2 block" style="margin-top:24px" data-act="csv">' + ICON.down + 'Eksportuj CSV</button>';
   return h;
 }
 

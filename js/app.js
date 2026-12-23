@@ -21,6 +21,7 @@ const ui = {
   month: null,        // wybrany miesiąc w zakładce Miesiąc (null = bieżący)
   histMonth: null,    // miesiąc w Historii (null = bieżący)
   histFilter: 'all',  // filtr koszyka w Historii
+  setPage: null,      // otwarta podstrona Ustawień (null = lista)
   basket: null,       // otwarty koszyk (szczegóły)
   sheet: null,        // stan arkusza dodawania/edycji
   next: null,         // propozycja następnej płatności
@@ -28,14 +29,13 @@ const ui = {
   importMsg: null,    // wynik wczytania kopii
   pasteText: '',
   start: null,        // panel "z czatem AI" (start.js)
-  welcomePaste: false,
+  welcomeStep: null,  // null | 'ai' | 'cloud' | 'copy'
   welcomeText: '',
   persisted: null,
   syncSecret: '',     // hasło wpisywane w Ustawieniach (tylko w pamięci)
   syncBusy: false,    // trwa łączenie z chmurą
   syncMsg: null,      // błąd łączenia w Ustawieniach
   syncConfirm: false, // pytanie "Rozłączyć?"
-  welcomeCloud: false,
   welcomeSecret: '',
   welcomeBusy: false,
   welcomeCloudMsg: null,
@@ -116,12 +116,14 @@ const actions = Object.assign({}, home.actions, basket.actions, sheet.actions, o
   tab(el) {
     const t = el.dataset.tab;
     if (t === ui.tab && ui.basket == null) {
+      if (t === 'set' && ui.setPage) { ui.setPage = null; render(); }
       const v = $(VIEWS[t]);
       if (v) v.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     ui.tab = t;
     ui.basket = null;
+    ui.setPage = null;
     render();
   },
 });

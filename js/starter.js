@@ -54,7 +54,7 @@ export function parseStarter(text) {
   const raw = extractJson(text);
   if (!raw) throw new Error('Nie widzę tu poprawnego pliku. Skopiuj z czatu cały blok, od pierwszego { do ostatniego }.');
   if (raw.app !== STARTER_APP) {
-    throw new Error(raw.app === 'koszyki' ? 'To jest kopia zapasowa. Wczytaj ją w Ustawieniach, w sekcji Kopia zapasowa.' : 'To nie jest plik dla Koszyków. Poproś czat o wynik dokładnie w formacie z instrukcji.');
+    throw new Error(raw.app === 'koszyki' ? 'To jest kopia zapasowa. Wczytaj ją w Ustawieniach, w części Kopia i eksport.' : 'To nie jest plik dla Koszyków. Poproś czat o wynik dokładnie w formacie z instrukcji.');
   }
   if (raw.schema !== 1) throw new Error('Ten plik ma nieobsługiwaną wersję formatu.');
 

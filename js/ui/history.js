@@ -1,7 +1,7 @@
 // Historia: wpisy miesiąca po dniach, filtr koszyków.
 import { fmtMoney, fmtDayHeader, monthLabel, monthOf } from '../format.js';
 import { historyGroups, monthsWithData, isBudgetEntry } from '../calc.js';
-import { esc, ICON, cap, entryRow } from './util.js';
+import { esc, cap, entryRow, monthHead } from './util.js';
 
 export function renderHistory(ctx) {
   const { data, ui, today } = ctx;
@@ -15,10 +15,7 @@ export function renderHistory(ctx) {
   data.baskets.forEach((b) => { names[b.id] = b.name; });
   const baskets = data.baskets.filter((b) => !b.deleted).sort((a, b) => a.order - b.order);
 
-  let h = '<h1 class="large">Historia</h1>';
-  h += '<div class="msw"><button type="button" data-act="hist-month" data-ym="' + (older || '') + '"' + (older ? '' : ' disabled') + ' aria-label="Starszy miesiąc">' + ICON.back + '</button>' +
-    '<b>' + esc(monthLabel(ym)) + '</b>' +
-    '<button type="button" data-act="hist-month" data-ym="' + (newer || '') + '"' + (newer ? '' : ' disabled') + ' aria-label="Nowszy miesiąc">' + ICON.fwd + '</button></div>';
+  let h = monthHead('Historia', monthLabel(ym), 'hist-month', older, newer);
   h += '<div class="chips"><button type="button" class="chip' + (ui.histFilter === 'all' ? ' on' : '') + '" data-act="hist-filter" data-f="all">Wszystkie</button>' +
     baskets.map((b) => '<button type="button" class="chip' + (ui.histFilter === b.id ? ' on' : '') + '" data-act="hist-filter" data-f="' + esc(b.id) + '">' + esc(b.name) + '</button>').join('') + '</div>';
 
@@ -30,7 +27,7 @@ export function renderHistory(ctx) {
     // suma dnia z calc liczy tylko wpisy budżetowe; dzień złożony wyłącznie z wpisów poza budżetem nie ma sumy
     const sum = g.entries.some(isBudgetEntry) ? '<span>suma dnia <em>' + fmtMoney(g.total) + '</em></span>' : '<span>poza budżetem</span>';
     h += '<div class="day num"><b>' + esc(cap(fmtDayHeader(g.date))) + (g.date === today ? ' · dziś' : '') + '</b>' + sum + '</div>' +
-      '<div class="card list">' + g.entries.map((e) => entryRow(e, names[e.basket], true)).join('') + '</div>';
+      '<div class="card list">' + g.entries.map((e) => entryRow(e, names[e.basket], true, true)).join('') + '</div>';
   });
   return h;
 }

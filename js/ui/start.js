@@ -48,15 +48,16 @@ function previewHtml(s) {
 /** withMonth: pokaż też sprawdzanie miesiąca z wyciągiem (w Ustawieniach, na powitaniu nie ma jeszcze czego sprawdzać). */
 export function startPanelHtml(ctx, withMonth) {
   const s = st(ctx);
-  let h = '<div class="sbtn"><div class="sub" style="margin-top:0">1. Skopiuj instrukcję i wklej ją w swój czat AI (ChatGPT, Claude, Gemini). Czat zapyta o wyciągi z banku albo o kwoty z pamięci.</div>' +
-    '<button type="button" class="btn pri block" data-act="st-copy" data-k="start" style="margin-top:8px">Kopiuj: ułóż koszyki</button>' +
+  const step = (n, title, body) => '<div class="card step sbtn"><div class="sh"><i>' + n + '</i><b>' + title + '</b></div>' + body;
+  let h = step(1, 'Skopiuj instrukcję',
+    '<button type="button" class="btn pri block" data-act="st-copy" data-k="start">' + (withMonth ? 'Kopiuj: ułóż koszyki' : 'Kopiuj instrukcję') + '</button>' +
     (withMonth ? '<button type="button" class="btn sec2 block" data-act="st-copy" data-k="month">Kopiuj: sprawdź miesiąc z wyciągiem</button>' : '') +
-    (s.prompt ? '<textarea class="paste" readonly style="margin-top:8px">' + esc(s.prompt) + '</textarea>' : '') +
-    '<div class="sub">Wyciąg trafia do czatu, który wybierzesz, nie do tej appki. Usuń z niego nazwisko, adres i numery kont.</div></div>';
-  h += '<div class="sbtn"><div class="sub" style="margin:0 0 8px">2. Wklej tu wynik z czatu.</div>' +
-    '<textarea class="paste" data-input="st-text" placeholder="Wklej tu wynik (JSON)" aria-label="Wynik z czatu AI" spellcheck="false" autocapitalize="off" autocomplete="off">' + esc(s.text) + '</textarea>';
+    (s.prompt ? '<textarea class="paste" readonly style="margin-top:8px">' + esc(s.prompt) + '</textarea>' : '')) + '</div>';
+  h += step(2, 'Porozmawiaj z czatem', '<div class="sub">Wklej instrukcję w ChatGPT, Claude albo Gemini i odpowiadaj na pytania. Jeśli dajesz wyciąg z banku, usuń z niego nazwisko, adres i numery kont.</div>') + '</div>';
+  h += step(3, 'Wklej wynik',
+    '<textarea class="paste" data-input="st-text" placeholder="Wklej ostatnią odpowiedź czatu" aria-label="Wynik z czatu AI" spellcheck="false" autocapitalize="off" autocomplete="off">' + esc(s.text) + '</textarea>');
   if (s.plan) h += previewHtml(s);
-  else h += '<button type="button" class="btn sec2 block" data-act="st-read">Sprawdź i pokaż podgląd</button>';
+  else h += '<button type="button" class="btn sec2 block" data-act="st-read">Pokaż podgląd</button>';
   if (s.msg) h += '<div class="res ' + (s.msg.ok ? 'okr' : 'err') + '" role="status">' + esc(s.msg.text) + '</div>';
   return h + '</div>';
 }

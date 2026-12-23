@@ -1,9 +1,13 @@
-const VERSION = 'koszyki-v3';
+const VERSION = 'koszyki-v4';
 
 const ASSETS = [
   './',
   './index.html',
   './css/app.css',
+  './fonts/martian-mono-latin.woff2',
+  './fonts/martian-mono-latin-ext.woff2',
+  './fonts/archivo-latin.woff2',
+  './fonts/archivo-latin-ext.woff2',
   './js/app.js',
   './js/format.js',
   './js/calc.js',

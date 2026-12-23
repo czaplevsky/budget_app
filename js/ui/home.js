@@ -1,6 +1,6 @@
-// Ekran "Koszyki": hero, do zapłaty, do potwierdzenia, kafelki, oszczędności, baner kopii.
-import { fmtMoney, monthName, monthNameGen } from '../format.js';
-import { esc, ICON, plural, dm, pct, statusCls, isPlan, ringHtml, SRC_SHORT } from './util.js';
+// Ekran "Koszyki": baner kopii, hero, do potwierdzenia, kafelki, rachunki i konto (zwijane), oszczędności.
+import { fmtMoney, monthName } from '../format.js';
+import { esc, ICON, plural, dm, pct, statusCls, isPlan, barHtml, SRC_SHORT } from './util.js';
 import { backupNow } from './backup.js';
 import { getStatus } from '../sync.js';
 
@@ -27,91 +27,98 @@ function needsBackup(data) {
   return Date.now() - t > WEEK_MS;
 }
 
-function tileHtml(b, ms, data) {
+// Kafelek: nazwa, jedna duża kwota, podpis co ona znaczy, pasek. Reszta liczb jest w szczegółach koszyka.
+function tileFacts(b) {
+  const r = (g) => fmtMoney(g, { round: true });
   const lim = b.limit || 0;
-  const cls = statusCls(b);
-  let nt;
-  if (b.kind === 'fixed') {
-    nt = 'zapłacone ' + fmtMoney(b.spent) + '<br>zaplanowane ' + fmtMoney(b.planned || 0);
-  } else if (b.kind === 'planned') {
+  // poniżej złotówki pełna kwota, żeby nie wyszło „0 zł ponad limit”
+  const rs = (g) => (g > 0 && g < 100 ? fmtMoney(g) : r(g));
+  if (isPlan(b)) {
     const pend = (b.occurrences || []).filter((o) => o.state === 'due' || o.state === 'pending');
-    if (pend.length) {
-      nt = (b.hint ? esc(b.hint) + '<br>' : '') + 'zaplanowane ' + fmtMoney(b.planned || 0, { round: 'auto' }) +
-        (pend.length === 1 ? ', ok. ' + dm(pend[0].date) : '');
-    } else if (lim === 0) {
-      nt = 'brak płatności w tym miesiącu';
-    } else {
-      nt = (b.hint ? esc(b.hint) : 'wszystko zapłacone');
-    }
-  } else if (b.kind === 'extra') {
-    const raw = (data.baskets || []).find((x) => x.id === b.id) || b;
-    nt = 'dodatkowy · do ' + esc(monthNameGen(raw.until || b.until || ms.ym));
-  } else if (b.weekend) {
-    nt = 'ten weekend: ' + fmtMoney(b.weekend.spent, { round: true, noUnit: true }) +
-      (b.weekend.limit ? ' / ' + fmtMoney(b.weekend.limit, { round: true, noUnit: true }) : '') + ' zł';
-  } else if (lim === 0) {
-    nt = 'limit nie ustawiony';
-  } else {
-    nt = 'do dziś ok. ' + fmtMoney(b.pace || 0, { round: true });
+    if (pend.length) return { v: r(b.planned || 0), t: 'do zapłaty' + (pend.length === 1 ? ' ' + dm(pend[0].date) : '') };
+    if (b.spent > 0) return { v: r(b.spent), t: 'zapłacone' };
+    return { v: r(0), t: 'nic do zapłaty', zero: true };
   }
+  if (lim === 0) return { v: r(b.spent), t: 'wydane, bez limitu' };
   const left = b.remaining == null ? 0 : b.remaining;
-  return '<button type="button" class="tile ' + cls + ' num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
-    ringHtml(b) +
-    '<div class="nm">' + esc(b.name) + '</div>' +
-    '<div class="am">' + fmtMoney(b.spent, { noUnit: true }) + ' <span>/ ' + fmtMoney(lim, { noUnit: true, round: 'auto' }) + ' zł</span></div>' +
-    '<div class="nt">' + nt + '</div>' +
-    '<div class="rest">zostało <b>' + fmtMoney(left) + '</b></div></button>';
+  if (left < 0) return { v: rs(-left), t: 'ponad limit ' + r(lim) };
+  return { v: rs(left), t: 'zostało z ' + r(lim) };
+}
+
+function tileHtml(b) {
+  const f = tileFacts(b);
+  return '<button type="button" class="tile ' + statusCls(b) + (f.zero ? ' dim' : '') + ' num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
+    '<span class="nm">' + esc(b.name) + '</span><span class="val">' + f.v + '</span><span class="nt">' + f.t + '</span>' + barHtml(b) + '</button>';
 }
 
 // "do wypłaty" / "do końca miesiąca" (calc zwraca etykietę w mianowniku: 'wypłata' | 'koniec miesiąca')
 function paydayGen(p) { return p && p.label === 'wypłata' ? 'wypłaty' : 'końca miesiąca'; }
 
-// Blok "Konto i karta": cały klikalny, otwiera okno z ustawieniami (cash.js).
+const neg = (g) => (g < 0 ? ' class="neg"' : '');
+
+// Zwijany wiersz: nagłówek zawsze widoczny, treść po stuknięciu (stan w ctx.ui, przeżywa przerysowanie).
+function fold(ctx, key, cls, head, body) {
+  const on = !!ctx.ui[key];
+  return '<div class="fold ' + cls + (on ? ' on' : '') + '"><button type="button" class="fh num" data-act="home-fold" data-k="' + key + '" aria-expanded="' + on + '">' +
+    '<span class="ft">' + head + '</span>' + ICON.fwd + '</button>' + (on ? '<div class="fb num">' + body + '</div>' : '') + '</div>';
+}
+
+const line = (l, v) => '<div class="ln"><span>' + l + '</span>' + v + '</div>';
+
+function payHtml(ctx) {
+  const { ms } = ctx;
+  if (!(ms.totals.toPay > 0)) return '';
+  let body = '';
+  ms.baskets.filter(isPlan).forEach((b) => {
+    (b.occurrences || []).filter((o) => o.state === 'due' || o.state === 'pending').forEach((o) => {
+      body += line(esc(o.name) + ' <small>' + dm(o.date) + '</small>', '<b>' + fmtMoney(o.amount) + '</b>');
+    });
+  });
+  return fold(ctx, 'foldPay', '', '<span class="f1"><span>Rachunki do zapłaty</span><b>' + fmtMoney(ms.totals.toPay) + '</b></span>', body);
+}
+
 function cashHtml(ctx) {
   const c = ctx.cash;
   if (!c) return '';
   const k = c.konto, kr = c.karta, p = c.payday, bp = c.beforePayday, rb = c.reimb;
+  const back = rb && rb.total > 0;
   if (!k.set && !kr.set) {
-    return '<button type="button" class="card cash num" data-act="open-cash"><span class="cta"><span>Ustaw saldo konta i dług karty</span>' + ICON.fwd + '</span>' +
-      (rb && rb.total > 0 ? '<div class="cs"><div class="cl1"><span>Czekam na zwrot (' + rb.items.length + ')</span><b>' + fmtMoney(rb.total) + '</b></div></div>' : '') + '</button>';
+    return '<div class="fold"><button type="button" class="fh num" data-act="open-cash"><span class="ft"><span class="f1 cta"><span>Ustaw saldo konta i dług karty</span></span>' +
+      (back ? '<span class="f2">czekam na zwrot ' + fmtMoney(rb.total) + '</span>' : '') + '</span>' + ICON.fwd + '</button></div>';
   }
-  const neg = (g) => (g < 0 ? ' neg' : '');
-  let h = '<button type="button" class="card cash num" data-act="open-cash">';
+  const pre = p.label === 'wypłata' ? 'Przed wypłatą' : 'Przed końcem miesiąca';
+  let head = '';
+  if (k.set) head += '<span class="f1"><span>Na koncie</span><b' + neg(k.balance) + '>' + fmtMoney(k.balance) + '</b></span>';
+  if (kr.set) head += '<span class="f1"><span>Dług karty</span><b' + neg(kr.debt) + '>' + fmtMoney(kr.debt) + '</b></span>';
+  if (k.set && k.stale) head += '<span class="f2 wt">po wypłacie, zaktualizuj saldo</span>';
+  else if (k.set && bp.konto > 0 && c.kontoAtPayday != null && c.kontoAtPayday < 0) head += '<span class="f2 neg">' + pre.toLowerCase() + ' zabraknie ' + fmtMoney(-c.kontoAtPayday) + '</span>';
+  let body = '';
   if (k.set) {
-    h += '<div class="cs"><div class="cl1"><span>Na koncie</span><b class="' + neg(k.balance).trim() + '">' + fmtMoney(k.balance) + '</b></div>' +
-      '<div class="cl2">stan z ' + dm(k.asOf) + (k.stale ? ' · <span class="wt">po wypłacie, zaktualizuj saldo</span>' : '') + '</div>';
-    if (bp.konto > 0) {
-      h += '<div class="cl2">Do ' + paydayGen(p) + ' ' + dm(p.date) + ' zejdzie jeszcze <b>' + fmtMoney(bp.konto) + '</b></div>';
-      if (c.kontoAtPayday != null) {
-        h += '<div class="cl2">' + (p.label === 'wypłata' ? 'Przed wypłatą' : 'Przed końcem miesiąca') + ' <b class="' + neg(c.kontoAtPayday).trim() + '">' + fmtMoney(c.kontoAtPayday) +
-          '</b> (bez wypłaty i codziennych wydatków)</div>';
-      }
-    }
-    h += '</div>';
+    if (bp.konto > 0) body += line('Zejdzie z konta do ' + paydayGen(p) + ' ' + dm(p.date), '<b>' + fmtMoney(bp.konto) + '</b>');
+    if (bp.konto > 0 && c.kontoAtPayday != null) body += line(pre + ' <small>bez wypłaty i codziennych wydatków</small>', '<b' + neg(c.kontoAtPayday) + '>' + fmtMoney(c.kontoAtPayday) + '</b>');
   }
   if (kr.set) {
-    const bits = [];
-    if (kr.nextDue) bits.push('spłata do ' + dm(kr.nextDue));
-    if (kr.limit != null && kr.available != null) bits.push('dostępne <b class="' + neg(kr.available).trim() + '">' + fmtMoney(kr.available) + '</b>');
-    h += '<div class="cs"><div class="cl1"><span>Dług karty</span><b class="' + neg(kr.debt).trim() + '">' + fmtMoney(kr.debt) + '</b></div>';
-    if (bits.length) h += '<div class="cl2">' + bits.join(' · ') + '</div>';
-    if (bp.karta > 0) h += '<div class="cl2">do ' + paydayGen(p) + ' dojdzie jeszcze <b>' + fmtMoney(bp.karta) + '</b></div>';
-    h += '</div>';
+    if (kr.nextDue) body += line('Spłata karty do', '<b>' + dm(kr.nextDue) + '</b>');
+    if (kr.limit != null && kr.available != null) body += line('Dostępne na karcie', '<b' + neg(kr.available) + '>' + fmtMoney(kr.available) + '</b>');
+    if (bp.karta > 0) body += line('Dojdzie na kartę do ' + paydayGen(p), '<b>' + fmtMoney(bp.karta) + '</b>');
   }
-  if (rb && rb.total > 0) {
-    h += '<div class="cs"><div class="cl1"><span>Czekam na zwrot (' + rb.items.length + ')</span><b>' + fmtMoney(rb.total) + '</b></div></div>';
-  }
-  return h + '</button>';
+  if (back) body += line('Czekam na zwrot (' + rb.items.length + ')', '<b>' + fmtMoney(rb.total) + '</b>');
+  if (k.set) body += line('Saldo wpisane', '<b>' + dm(k.asOf) + '</b>');
+  body += '<button type="button" class="btn sec2 block" data-act="open-cash">Zmień saldo i kartę</button>';
+  return fold(ctx, 'foldCash', '', head, body);
 }
 
-function dueHtml(ms, data) {
+function dueHtml(ctx) {
+  const { ms, data } = ctx;
   const due = ms.totals.due || [];
   if (!due.length) return '';
   const names = {};
   data.baskets.forEach((b) => { names[b.id] = b.name; });
-  let h = '<div class="sec first">Do potwierdzenia</div><div class="card list" style="margin-bottom:24px">';
+  const sum = due.reduce((n, o) => n + o.amount, 0);
+  const head = '<span class="f1"><span>' + (due.length === 1 ? 'Zapłacone? ' + esc(due[0].name) : 'Do potwierdzenia: ' + due.length) + '</span><b>' + fmtMoney(sum) + '</b></span>';
+  let body = '';
   due.forEach((o) => {
-    h += '<div class="due num"><div class="d1"><span class="nm">' + esc(o.name) + '</span><span class="am">' + fmtMoney(o.amount) + '</span></div>' +
+    body += '<div class="due"><div class="d1"><span class="nm">' + esc(o.name) + '</span><span class="am">' + fmtMoney(o.amount) + '</span></div>' +
       '<div class="d2"><b>' + dm(o.date) + '</b> · ' + esc(names[o.basket] || '') + ' · ' + esc(SRC_SHORT[o.source] || o.source) + '</div>' +
       '<div class="dact">' +
       '<button type="button" class="btn pri" data-act="confirm-occ" data-occ="' + esc(o.occId) + '">' + ICON.check + 'Zapłacone</button>' +
@@ -119,14 +126,25 @@ function dueHtml(ms, data) {
       '<button type="button" class="btn sec2" data-act="skip-occ" data-occ="' + esc(o.occId) + '">Pomiń</button>' +
       '</div></div>';
   });
-  return h + '</div>';
+  return fold(ctx, 'foldDue', 'fdue', head, body);
 }
+
+function savingHtml(b) {
+  const s = b.saving;
+  const has = s.balance != null;
+  return '<button type="button" class="sav num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
+    '<span class="s1"><span class="nm">' + esc(b.name) + '</span><span class="sv"><b>' + (has ? fmtMoney(s.balance, { round: true }) : 'ustaw stan') + '</b>' +
+    (s.goal ? ' z ' + fmtMoney(s.goal, { round: true }) : '') + '</span></span>' +
+    (s.goal && has ? '<span class="meter sv"><i style="width:' + pct(s.balance, s.goal) + '%"></i></span>' : '') + '</button>';
+}
+
+const secAdd = (label, k, aria) => '<div class="sech"><h2>' + label + '</h2><button type="button" data-act="xb-add" data-k="' + k + '" aria-label="' + aria + '">' + ICON.plus + 'Dodaj</button></div>';
 
 export function renderHome(ctx) {
   const { ms, data } = ctx;
   const t = ms.totals;
   const d = t.daily;
-  let h = '<h1 class="large">' + esc(monthName(ms.ym)) + '</h1>';
+  let h = '<div class="hh"><h1>' + esc(monthName(ms.ym)) + '</h1><span class="num">' + (ms.daysLeft === 1 ? 'ostatni dzień' : 'jeszcze ' + ms.daysLeft + ' ' + plural(ms.daysLeft)) + '</span></div>';
 
   if (needsBackup(data)) {
     const last = data.settings && data.settings.lastBackupAt;
@@ -134,49 +152,23 @@ export function renderHome(ctx) {
       '<span>Zrób kopię<small>' + (last ? 'ostatnia ponad tydzień temu, stuknij żeby zapisać' : 'jeszcze nie było kopii, stuknij żeby zapisać') + '</small></span></button>';
   }
 
-  // hero
+  // hero: jedna liczba i jedna pomocnicza
   h += '<div class="hero num"><div class="eyebrow">Do wydania</div>' +
     '<div class="big' + (d.remaining < 0 ? ' neg' : '') + '">' + fmtMoney(d.remaining) + '</div>' +
-    '<div class="sub">z ' + fmtMoney(d.limit, { round: 'auto' }) + ' w koszykach na co dzień · ' + ms.daysLeft + ' ' + plural(ms.daysLeft) + '</div>' +
-    '<div class="meter"><i style="width:' + pct(d.spent, d.limit) + '%"></i></div>' +
-    '<div class="sub" style="margin:-4px 0 16px">wydane ' + fmtMoney(d.spent) + '</div>' +
-    '<div class="daily"><span>Na dziś ok.</span><b>' + (t.perDay == null ? '–' : fmtMoney(t.perDay, { round: true }) + '/dzień') + '</b></div></div>';
+    (t.perDay == null ? '' : '<div class="sub">na dziś ok. <b>' + fmtMoney(t.perDay, { round: true }) + '</b></div>') +
+    '<div class="meter"><i style="width:' + pct(d.spent, d.limit) + '%"></i></div></div>';
 
-  // do zapłaty
-  const parts = [];
-  ms.baskets.forEach((b) => {
-    if (isPlan(b) && (b.planned || 0) > 0) {
-      const pend = (b.occurrences || []).filter((o) => o.state === 'due' || o.state === 'pending');
-      parts.push(esc(b.name) + ' ' + fmtMoney(b.planned, { round: 'auto' }) + (pend.length === 1 ? ' (' + dm(pend[0].date) + ')' : ''));
-    }
-  });
-  h += '<div class="pay num">' + (t.toPay > 0
-    ? '<div class="pl1"><span>Rachunki do zapłaty</span><b>' + fmtMoney(t.toPay) + '</b></div>' +
-      '<div class="pl2">' + parts.join(' · ') + '</div>'
-    : '<div class="pl2">' + (ms.baskets.some((b) => isPlan(b) && (b.occurrences || []).length) ? 'Rachunki na ten miesiąc zapłacone.' : 'Brak rachunków zaplanowanych na ten miesiąc.') + '</div>') + '</div>';
+  h += dueHtml(ctx);
 
-  h += cashHtml(ctx);
+  h += secAdd('Koszyki', 'daily', 'Dodaj koszyk') + '<div class="tiles">' +
+    ms.baskets.filter((b) => b.kind !== 'outside').map(tileHtml).join('') + '</div>';
 
-  h += dueHtml(ms, data);
+  const money = payHtml(ctx) + cashHtml(ctx);
+  if (money) h += '<div class="sech"><h2>Rachunki i konto</h2></div>' + money;
 
-  // kafelki
-  h += '<div class="sec first">Koszyki</div><div class="tiles">' +
-    ms.baskets.filter((b) => b.kind !== 'outside').map((b) => tileHtml(b, ms, data)).join('') +
-    '<button type="button" class="tile addt" data-act="xb-add" data-k="daily">' + ICON.plus + '<span>Dodaj koszyk</span></button></div>';
-
-  // oszczędności
-  h += '<div class="sec">Oszczędności</div>';
-  ms.baskets.filter((b) => b.kind === 'outside').forEach((b) => {
-    const s = b.saving;
-    h += '<button type="button" class="out num" data-act="open-basket" data-id="' + esc(b.id) + '">' +
-      '<div class="nm">' + esc(b.name) + '</div>' +
-      '<div class="m"><span>odłożone <b>' + (s.balance == null ? 'nie ustawiono' : fmtMoney(s.balance)) + '</b></span>' +
-      (s.goal ? '<span>cel <b>' + fmtMoney(s.goal, { round: 'auto' }) + '</b></span>' : '') + '</div>' +
-      (s.goal && s.balance != null ? '<div class="meter sv"><i style="width:' + pct(s.balance, s.goal) + '%"></i></div>' : '') +
-      '<div class="nt">w tym miesiącu: wpłacone ' + fmtMoney(b.deposited) + ', wydane ' + fmtMoney(b.spent) + '</div></button>';
-  });
-  h += '<button type="button" class="out addr" data-act="xb-add" data-k="outside">' + ICON.plus + '<span>Dodaj cel oszczędzania</span></button>';
-
+  const sav = ms.baskets.filter((b) => b.kind === 'outside');
+  h += secAdd('Oszczędności', 'outside', 'Dodaj cel oszczędzania') +
+    (sav.length ? '<div class="card list">' + sav.map(savingHtml).join('') + '</div>' : '');
   return h;
 }
 
@@ -188,5 +180,9 @@ export const actions = {
     if (d) d.scrollTop = 0;
   },
   async 'backup-now'(el, ctx) { await backupNow(ctx); },
+  'home-fold'(el, ctx) {
+    ctx.ui[el.dataset.k] = !ctx.ui[el.dataset.k];
+    ctx.render();
+  },
   'open-cash'(el, ctx) { ctx.openCash(); },
 };

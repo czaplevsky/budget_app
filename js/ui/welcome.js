@@ -14,59 +14,56 @@ export function shouldShowWelcome(data) {
   return data.baskets.every((b) => !b.limit);
 }
 
+// ui.welcomeStep: null (wybór drogi) | 'ai' | 'cloud' | 'copy'
 export function renderWelcome(ctx) {
   const ui = ctx.ui;
-  let h = '<div class="logo">' + ICON.basket + '</div>' +
-    '<h1>Koszyki</h1>' +
-    '<p>Dzielisz wydatki na koszyki z miesięcznym limitem i widzisz, ile jeszcze możesz wydać. Dane są w tym telefonie.</p>';
-  if (ui.welcomeAi) {
-    h += '<div class="card list" style="margin-bottom:8px">' + startPanelHtml(ctx, false) + '</div>';
-  } else {
-    h += '<button type="button" class="btn pri block" data-act="welcome-ai">Ułóż koszyki z czatem AI</button>';
-  }
-  h += '<button type="button" class="btn sec2 block" data-act="welcome-skip">Ustawię koszyki ręcznie</button>' +
-    '<div class="sec">Chmura i kopia</div>';
+  const back = '<button type="button" class="back" data-act="welcome-go" data-s="">' + ICON.back + 'Wróć</button>';
+  if (ui.welcomeStep === 'ai') return back + '<h1>Ułóż z czatem AI</h1>' + startPanelHtml(ctx, false);
+  if (ui.welcomeStep === 'cloud') return back + '<h1>Połącz z chmurą</h1>' + cloudHtml(ui);
+  if (ui.welcomeStep === 'copy') return back + '<h1>Wczytaj kopię</h1>' + copyHtml(ctx);
+  const linked = isConfigured();
+  const opt = (attrs, icon, title, sub, cls) => '<button type="button" class="wopt ' + (cls || '') + '" ' + attrs + '><i>' + icon + '</i><span><b>' + title + '</b><small>' + sub + '</small></span>' + ICON.fwd + '</button>';
+  return '<div class="logo">' + ICON.basket + '</div><h1>Ile jeszcze<br>możesz wydać?</h1>' +
+    '<p>Dzielisz wydatki na koszyki z miesięcznym limitem. Koszyki pilnują reszty.</p>' +
+    (linked && !ui.welcomeCloudMsg ? '<div class="res okr" role="status" style="margin:0 0 16px">Chmura połączona. Teraz ułóż swoje koszyki, zapiszą się w niej same.</div>' : '') +
+    opt('data-act="welcome-go" data-s="ai"', ICON.chat, 'Ułóż z czatem AI', 'Czat zapyta o wydatki i zaproponuje limity', 'main') +
+    opt('data-act="welcome-skip"', ICON.basket, 'Ustaw ręcznie', 'Zacznij od pięciu gotowych koszyków') +
+    (linked && !ui.welcomeCloudMsg ? '' : opt('data-act="welcome-go" data-s="cloud"', ICON.cloud, 'Mam hasło do chmury', 'Twoje dane, osobno od innych osób')) +
+    opt('data-act="welcome-go" data-s="copy"', ICON.down, 'Mam kopię zapasową', 'Plik albo wklejony tekst');
+}
+
+function cloudHtml(ui) {
+  let h = '<div class="card step sbtn"><div class="sub" style="margin:0 0 12px">Każda osoba ma własne hasło i osobne koszyki. Hasło dostajesz od osoby, która dała Ci appkę.</div>';
   if (isConfigured()) {
     h += ui.welcomeCloudMsg
       ? '<div class="res err" role="status">' + esc(ui.welcomeCloudMsg.text) + '</div>'
-      : '<div class="res okr" role="status">Chmura połączona. Jest jeszcze pusta, więc ułóż koszyki powyżej. Zapiszą się w niej same.</div>';
-  } else if (ui.welcomeCloud) {
-    h += '<input type="password" class="cloudpw" id="welcomeSecret" data-input="welcome-secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hasło do chmury" aria-label="Hasło do chmury" value="' + esc(ui.welcomeSecret || '') + '" style="margin-top:8px">' +
-      '<button type="button" class="btn pri block" data-act="welcome-cloud-get"' + (ui.welcomeBusy ? ' disabled' : '') + '>' + (ui.welcomeBusy ? 'Łączę…' : 'Połącz z chmurą') + '</button>';
+      : '<div class="res okr" role="status">Chmura połączona. Wróć i ułóż swoje koszyki, zapiszą się w niej same.</div>';
+  } else {
+    h += '<input type="password" class="cloudpw" id="welcomeSecret" data-input="welcome-secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hasło do chmury" aria-label="Hasło do chmury" value="' + esc(ui.welcomeSecret || '') + '">' +
+      '<button type="button" class="btn pri block" data-act="welcome-cloud-get"' + (ui.welcomeBusy ? ' disabled' : '') + '>' + (ui.welcomeBusy ? 'Łączę…' : 'Połącz') + '</button>';
     if (ui.welcomeCloudMsg) h += '<div class="res ' + (ui.welcomeCloudMsg.ok ? 'okr' : 'err') + '" role="status">' + esc(ui.welcomeCloudMsg.text) + '</div>';
     if (ui.welcomeCloudMsg && ui.welcomeCloudMsg.mix) h += '<button type="button" class="btn sec2 block" data-act="welcome-cloud-get" data-mix="1">To moje dane, połącz</button>';
-  } else {
-    h += '<button type="button" class="btn sec2 block" data-act="welcome-cloud">Mam hasło do chmury</button>';
   }
-  if (ui.welcomePaste) {
-    h += '<label class="btn sec2 block filebtn" style="position:relative;overflow:hidden">Wybierz plik kopii' +
-      '<input type="file" accept=".json,application/json" data-change="file-import" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px"></label>' +
-      '<textarea class="paste" id="welcomeBox" data-input="welcome-paste" placeholder="albo wklej treść kopii" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">' + esc(ui.welcomeText || '') + '</textarea>' +
-      '<button type="button" class="btn sec2 block" data-act="welcome-import">Wczytaj wklejony tekst</button>';
-  } else {
-    h += '<button type="button" class="btn sec2 block" data-act="welcome-paste">Mam kopię zapasową</button>';
-  }
-  h += importMsgHtml(ctx);
-  return h;
+  return h + '</div>';
+}
+
+function copyHtml(ctx) {
+  return '<div class="card step sbtn">' +
+    '<label class="btn pri block filebtn">Wybierz plik<input type="file" accept=".json,application/json" data-change="file-import"></label>' +
+    '<textarea class="paste" id="welcomeBox" data-input="welcome-paste" placeholder="albo wklej treść kopii" aria-label="Treść kopii" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">' + esc(ctx.ui.welcomeText || '') + '</textarea>' +
+    '<button type="button" class="btn sec2 block" data-act="welcome-import">Wczytaj wklejony tekst</button>' + importMsgHtml(ctx) + '</div>';
 }
 
 export const actions = {
-  'welcome-ai'(el, ctx) {
-    ctx.ui.welcomeAi = true;
+  'welcome-go'(el, ctx) {
+    ctx.ui.welcomeStep = el.dataset.s || null;
+    if (!isConfigured()) ctx.ui.welcomeCloudMsg = null; // połączono, ale bez pobrania: komunikat musi zostać
     ctx.render();
-  },
-  'welcome-paste'(el, ctx) {
-    ctx.ui.welcomePaste = true;
-    ctx.render();
+    document.getElementById('welcome').scrollTop = 0;
   },
   async 'welcome-import'(el, ctx) {
     const box = document.getElementById('welcomeBox');
     await importText(ctx, box ? box.value : ctx.ui.welcomeText);
-  },
-  'welcome-cloud'(el, ctx) {
-    ctx.ui.welcomeCloud = true;
-    ctx.ui.welcomeCloudMsg = null;
-    ctx.render();
   },
   async 'welcome-cloud-get'(el, ctx) {
     const ui = ctx.ui;
@@ -88,7 +85,6 @@ export const actions = {
     if (r && r.ok && r.pulled > 0) {
       // restoreFromCloud zapisał onboarded i przeładował dane: powitanie samo znika
       ui.welcomeSecret = '';
-      ui.welcomeCloud = false;
       ui.welcomeCloudMsg = null;
       ctx.render();
       showToast('Dane pobrane z chmury');
@@ -96,8 +92,8 @@ export const actions = {
     }
     if (r && r.ok) {
       ui.welcomeSecret = '';
-      ui.welcomeCloud = false;
       ui.welcomeCloudMsg = null;
+      ui.welcomeStep = null; // chmura pusta: wracamy do wyboru, jak ułożyć koszyki
     } else {
       ui.welcomeCloudMsg = { ok: false, text: (isConfigured() ? 'Połączono, ale pobranie się nie udało. ' : '') + syncErrText(r && r.kind), mix: !!(r && r.kind === 'mix') };
     }

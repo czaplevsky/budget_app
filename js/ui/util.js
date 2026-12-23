@@ -62,6 +62,9 @@ export const ICON = {
   save: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg>',
   basket: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-1.4 11.2a2 2 0 0 1-2 1.8H7.4a2 2 0 0 1-2-1.8zM8 7a4 4 0 0 1 8 0"/></svg>',
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.95 6 6 0 0 1 11.5 1.5A3.3 3.3 0 0 1 17.5 18z"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
 };
 
@@ -126,7 +129,7 @@ export function entryLabel(e, basketName) {
 
 // Wiersz wpisu (przycisk -> edycja). showBasket: pokaż nazwę koszyka w drugiej linii.
 // Wpisy poza budżetem (Spłata karty, Wpływ, Przelew własny, "do zwrotu") mają neutralną kwotę.
-export function entryRow(e, basketName, showBasket) {
+export function entryRow(e, basketName, showBasket, hideDate) {
   const kind = entryKind(e);
   const kl = kind !== 'expense' ? KIND_LABEL[kind] : '';
   const nb = kind !== 'expense' || !!e.reimb;
@@ -142,7 +145,13 @@ export function entryRow(e, basketName, showBasket) {
   return '<button type="button" class="entry' + (nb ? ' nb' : '') + '" data-act="edit-entry" data-id="' + esc(e.id) + '">' +
     '<span class="e1"><span class="ds">' + title + (e.isRefund ? ' <span class="src good">zwrot</span>' : '') + '</span>' +
     '<span class="a num' + (e.isRefund ? ' neg' : '') + '">' + amt + '</span></span>' +
-    '<span class="e2 num" style="display:flex"><span>' + esc(shortDate(e.date)) + '</span>' + srcChip(e.source) + reimbChip + tail + '</span></button>';
+    '<span class="e2 num" style="display:flex">' + (hideDate ? '' : '<span>' + esc(shortDate(e.date)) + '</span>') + srcChip(e.source) + reimbChip + tail + '</span></button>';
 }
 
 function shortDate(ymd) { return fmtDateShort(ymd); }
+
+// Nagłówek ekranu z przełącznikiem miesiąca w tej samej linii (Historia, Miesiąc).
+export function monthHead(title, label, act, older, newer) {
+  const btn = (ym, icon, aria) => '<button type="button" data-act="' + act + '" data-ym="' + (ym || '') + '"' + (ym ? '' : ' disabled') + ' aria-label="' + aria + '">' + icon + '</button>';
+  return '<div class="hh mh"><h1>' + title + '</h1><div class="msw">' + btn(older, ICON.back, 'Starszy miesiąc') + '<b>' + esc(label) + '</b>' + btn(newer, ICON.fwd, 'Nowszy miesiąc') + '</div></div>';
+}

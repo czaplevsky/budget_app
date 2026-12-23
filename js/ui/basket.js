@@ -63,7 +63,9 @@ export function renderDetail(ctx) {
   if (!id) return null;
   const b = ctx.ms.baskets.find((x) => x.id === id);
   if (!b) return null;
-  let h = '<button type="button" class="back" data-act="close-basket">' + ICON.back + 'Koszyki</button>';
+  const raw = (ctx.data.baskets || []).find((x) => x.id === b.id);
+  let h = '<div class="dtop"><button type="button" class="back" data-act="close-basket">' + ICON.back + 'Koszyki</button>' +
+    (raw && !raw.deleted ? '<button type="button" class="back ed" data-act="xb-edit" data-id="' + esc(b.id) + '">Edytuj</button>' : '') + '</div>';
   h += '<h1 class="large" style="margin:0 0 4px">' + esc(b.name) + '</h1>';
   h += '<div class="eyebrow" style="margin-bottom:16px;font-weight:500">' + esc(b.hint || ' ') + '</div>';
 
@@ -74,7 +76,8 @@ export function renderDetail(ctx) {
       (s.goal && s.balance != null ? '<div class="bar neu"><i style="width:' + pct(s.balance, s.goal) + '%"></i></div>' : '') +
       '<div class="scale"><span>' + (s.goal ? 'cel ' + fmtMoney(s.goal, { round: 'auto' }) : 'bez kwoty celu') + '</span>' +
       '<span>' + (s.goal && s.balance != null ? (s.balance >= s.goal ? 'uzbierane' : 'brakuje ' + fmtMoney(s.goal - s.balance)) : '') + '</span></div>' +
-      '<div class="verdict neu">' + (s.balance == null ? 'Ustaw stan przyciskiem „Edytuj”. ' : '') + 'Wpłaty dodają się do stanu, wydatki z tego celu go zmniejszają. Limity miesiąca zostają bez zmian.</div></div>' +
+      (s.balance == null ? '<div class="verdict neu">Ustaw stan przyciskiem „Edytuj”.</div>' : '') +
+      '<div class="scale mon"><span>w tym miesiącu</span><span>wpłacone ' + fmtMoney(b.deposited) + ' · wydane ' + fmtMoney(b.spent) + '</span></div></div>' +
       ('<button type="button" class="btn pri block" data-act="saving-add" data-id="' + esc(b.id) + '" style="margin-top:12px">Odłóż na ten cel</button>');
   } else {
     const plan = isPlan(b);
@@ -82,16 +85,12 @@ export function renderDetail(ctx) {
     h += '<div class="dh ' + cls + ' num"><div class="eyebrow">Zostało</div>' +
       '<div class="rest" style="color:' + (plan && cls === 'neu' ? 'var(--ink)' : 'var(--c)') + '">' + fmtMoney(b.remaining) + '</div>' +
       barHtml(b) +
-      '<div class="scale"><span>0</span><span>limit ' + fmtMoney(b.limit || 0, { round: 'auto' }) + '</span></div>' +
       '<div class="stats"><div>Limit<b>' + fmtMoney(b.limit || 0, { round: 'auto' }) + '</b></div><div>Wydane<b>' + fmtMoney(b.spent) + '</b></div>' +
       (b.kind === 'extra'
         ? '<div>Zakres<b style="font-size:14px;white-space:normal">' + esc(rangeText((ctx.data.baskets || []).find((x) => x.id === b.id) || b)) + '</b></div></div>'
         : '<div>' + (plan ? 'Zaplanowane' : 'Tempo na dziś') + '<b>' + fmtMoney(plan ? (b.planned || 0) : (b.pace || 0)) + '</b></div></div>') +
       verdict(b) + '</div>';
   }
-
-  const raw = (ctx.data.baskets || []).find((x) => x.id === b.id);
-  if (raw && !raw.deleted) h += '<button type="button" class="btn sec2 block" data-act="xb-edit" data-id="' + esc(b.id) + '" style="margin-top:8px">Edytuj</button>';
 
   const dep = b.deposits || [];
   if (dep.length) h += '<div class="sec">Wpłaty (' + dep.length + ')</div><div class="card list">' + dep.map((e) => entryRow(e, b.name, false)).join('') + '</div>';

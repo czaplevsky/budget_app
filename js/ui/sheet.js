@@ -127,13 +127,16 @@ export function renderSheet(ctx) {
   const f = ctx.ui.sheet;
   if (!f) return;
   const isExp = f.kind === 'expense';
+  const lockKind = kindLocked(f);
+  const title = f.id ? 'Edytuj wpis' : TITLES[f.kind];
+  // rodzaj wpisu schowany pod tytułem: prawie zawsze to wydatek
+  const kindsOn = !lockKind && (!!f.kindOpen || !isExp);
   let h = '<div class="grab"></div><div class="sh-top"><button type="button" data-act="sheet-close">Anuluj</button>' +
-    '<h2>' + (f.id ? 'Edytuj wpis' : TITLES[f.kind]) + '</h2>' +
+    (lockKind ? '<h2>' + title + '</h2>' : '<button type="button" class="kt" data-act="sheet-kinds" aria-expanded="' + kindsOn + '" aria-label="' + title + ', zmień rodzaj wpisu">' + title + ICON.fwd + '</button>') +
     (f.id ? '<button type="button" class="dl" data-act="sheet-delete">Usuń</button>' : '<span class="ph"></span>') + '</div>';
 
-  const lockKind = kindLocked(f);
-  h += '<div class="seg kseg' + (lockKind ? ' locked' : '') + '" role="group" aria-label="Rodzaj wpisu">' + KINDS.map((k) =>
-    '<button type="button" data-act="sheet-kind" data-k="' + k[0] + '" class="' + (f.kind === k[0] ? 'on' : '') + '"' + (lockKind ? ' disabled' : '') + '>' + esc(k[1]) + '</button>'
+  if (kindsOn) h += '<div class="seg kseg" role="group" aria-label="Rodzaj wpisu">' + KINDS.map((k) =>
+    '<button type="button" data-act="sheet-kind" data-k="' + k[0] + '" class="' + (f.kind === k[0] ? 'on' : '') + '">' + esc(k[1]) + '</button>'
   ).join('') + '</div>';
   if (f.occLock) h += '<div class="hintk">Potwierdzenie płatności planowanej zostaje wydatkiem.</div>';
   else if (isReimbDone(f)) h += '<div class="hintk">Zwrot już wpłynął, więc rodzaj wpisu jest zablokowany.</div>';
@@ -173,9 +176,15 @@ export function renderSheet(ctx) {
     }
   }
 
-  h += '<div class="opts"><button type="button" class="dchip" data-act="sheet-datechip">' + ICON.cal + esc(dateLabel(ctx, f.date)) + '</button>' +
-    (isExp ? '<button type="button" class="tog c' + (f.refund ? ' on' : '') + '" data-act="sheet-refund">To zwrot<i></i></button>' +
-      '<button type="button" class="tog c' + (f.reimb ? ' on' : '') + '" data-act="sheet-reimb"' + (isReimbDone(f) ? ' disabled' : '') + '>Do zwrotu<i></i></button>' : '') + '</div>';
+  // data, opis i rzadkie opcje (zwroty) w jednym rzędzie
+  const moreOn = isExp && (!!f.moreOpen || f.refund || f.reimb);
+  h += '<div class="opts"><button type="button" class="dchip" data-act="sheet-datechip" aria-expanded="' + !!f.daysOpen + '">' + ICON.cal + esc(dateLabel(ctx, f.date)) + '</button>' +
+    '<input class="desc" id="note" data-input="sheet-note" placeholder="' + (isExp ? 'Sklep, opis' : 'Opis') + '" maxlength="120" value="' + esc(f.note) + '" autocomplete="off" enterkeyhint="done" aria-label="Opis (opcjonalnie)">' +
+    (isExp ? '<button type="button" class="more' + (moreOn ? ' on' : '') + '" data-act="sheet-more" aria-expanded="' + moreOn + '" aria-label="Zwroty">' + ICON.more + '</button>' : '') + '</div>';
+  if (moreOn) {
+    h += '<div class="opts"><button type="button" class="tog c' + (f.refund ? ' on' : '') + '" data-act="sheet-refund">To zwrot<i></i></button>' +
+      '<button type="button" class="tog c' + (f.reimb ? ' on' : '') + '" data-act="sheet-reimb"' + (isReimbDone(f) ? ' disabled' : '') + '>Do zwrotu<i></i></button></div>';
+  }
   // opis przełącznika "Do zwrotu" tylko gdy włączony (oszczędza miejsce w arkuszu na 874 px)
   if (isExp && f.reimb) h += '<div class="hintk">Nie liczy się do koszyka, ale schodzi z konta, dopóki nie wróci.</div>';
   const other = f.date !== ctx.today && f.date !== addDays(ctx.today, -1);
@@ -193,7 +202,6 @@ export function renderSheet(ctx) {
       '<button type="button" data-act="sheet-src" data-s="' + s + '" class="' + (f.source === s ? 'on' : '') + '">' + esc(SRC_SHORT[s]) + '</button>'
     ).join('') + '</div>';
   }
-  h += '<input class="desc" id="note" data-input="sheet-note" placeholder="' + (isExp ? 'Opis / sklep (opcjonalnie)' : 'Opis (opcjonalnie)') + '" maxlength="120" value="' + esc(f.note) + '" autocomplete="off" enterkeyhint="done">';
   h += '<div class="keys">' + ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'back'].map((k) =>
     '<button type="button" class="key num" data-act="sheet-key" data-k="' + k + '"' + (k === 'back' ? ' aria-label="Usuń cyfrę"' : '') + '>' + (k === 'back' ? ICON.bs : k) + '</button>'
   ).join('') + '</div>';
@@ -231,6 +239,18 @@ export const actions = {
     if (e) openSheet(ctx, { entry: e });
   },
   'sheet-close'(el, ctx) { if (ctx.ui.sheet) closeSheet(ctx); },
+  'sheet-kinds'(el, ctx) {
+    const f = ctx.ui.sheet;
+    if (!f || f.scanning) return;
+    f.kindOpen = !f.kindOpen;
+    renderSheet(ctx);
+  },
+  'sheet-more'(el, ctx) {
+    const f = ctx.ui.sheet;
+    if (!f) return;
+    f.moreOpen = !f.moreOpen;
+    renderSheet(ctx);
+  },
   'sheet-kind'(el, ctx) {
     const f = ctx.ui.sheet;
     if (!f || kindLocked(f) || f.scanning) return;
@@ -238,6 +258,7 @@ export const actions = {
     if (!k || k === f.kind) return;
     if (f.kind === 'expense') f.prevSource = f.source;
     f.kind = k;
+    f.kindOpen = false;
     // przełączenie rodzaju czyści koszyk, zwrot, "Do zwrotu" i powiązanie z płatnością planowaną
     f.basket = null;
     f.refund = false;
@@ -277,6 +298,7 @@ export const actions = {
     const f = ctx.ui.sheet;
     if (!f || f.kind !== 'expense') return;
     f.refund = !f.refund;
+    f.moreOpen = true; // rząd przełączników nie znika spod palca
     if (f.refund) f.reimb = false; // zwrot i "do zwrotu" się wykluczają
     renderSheet(ctx);
   },
@@ -285,6 +307,7 @@ export const actions = {
     if (!f || f.kind !== 'expense') return;
     if (isReimbDone(f)) return;
     f.reimb = !f.reimb;
+    f.moreOpen = true;
     if (f.reimb) f.refund = false;
     renderSheet(ctx);
   },

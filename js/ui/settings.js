@@ -1,4 +1,4 @@
-// Ustawienia: koszyki, oszczędności, płatności, czat AI, chmura, kopia, wczytanie, CSV, status przechowywania.
+// Ustawienia: lista działów i podstrony (ctx.ui.setPage): koszyki, oszczędności, płatności, czat AI, chmura, kopia, wczytanie, CSV, status przechowywania.
 import { fmtMoney } from '../format.js';
 import { esc, ICON, fmtStamp } from './util.js';
 import { backupNow, csvNow, importText, importFile } from './backup.js';
@@ -11,7 +11,7 @@ import { startPanelHtml } from './start.js';
 import { getStatus, onStatus, syncNow, connect, disconnect, isConfigured } from '../sync.js';
 import { cloudFresh } from './home.js';
 
-export const APP_VERSION = 'F6.1 · 2026-12';
+export const APP_VERSION = 'F7 · 2026-12';
 
 // ---- Chmura (synchronizacja) ----
 
@@ -56,9 +56,9 @@ function syncInfo(st) {
 function renderCloud(ctx) {
   const ui = ctx.ui;
   const st = getStatus();
-  let h = '<div class="sec">Chmura</div><div class="card list">';
+  let h = '<div class="card list">';
   if (!st.configured) {
-    h += '<div class="sbtn"><div class="sub" style="margin-top:0">Dane zapisują się też w chmurze i wracają na każde urządzenie po wpisaniu hasła.</div>' +
+    h += '<div class="sbtn"><div class="sub" style="margin-top:0">Dane wracają na każdy telefon po wpisaniu hasła. Każda osoba ma własne hasło i osobne dane.</div>' +
       '<input type="password" class="cloudpw" id="syncSecret" data-input="sync-secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Hasło do chmury" aria-label="Hasło do chmury" value="' + esc(ui.syncSecret || '') + '">' +
       '<button type="button" class="btn pri block" data-act="sync-connect"' + (ui.syncBusy ? ' disabled' : '') + '>' + (ui.syncBusy ? 'Łączę…' : 'Połącz z chmurą') + '</button>';
     if (ui.syncMsg) h += '<div class="res ' + (ui.syncMsg.ok ? 'okr' : 'err') + '" role="status">' + esc(ui.syncMsg.text) + '</div>';
@@ -78,7 +78,7 @@ function renderCloud(ctx) {
       h += '<button type="button" class="btn sec2 block" data-act="sync-disconnect">Rozłącz</button>';
     }
     h += '</div>';
-    h += '<div class="sbtn"><div class="sub" style="margin-top:0">Kopia do Plików zostaje jako zapas.</div></div>';
+    h += '<div class="sbtn"><div class="sub" style="margin-top:0">To hasło otwiera tylko Twoje dane. Druga osoba ma swoje hasło i swoje koszyki. Kopia do Plików zostaje jako zapas.</div></div>';
   }
   h += '</div>';
   return h;
@@ -128,24 +128,22 @@ export function importMsgHtml(ctx) {
     (m.raw ? '<button type="button" class="btn sec2 block" data-act="import-sure">To moja kopia, wczytaj</button>' : '');
 }
 
-export function renderSettings(ctx) {
-  const { data, ui } = ctx;
-  const s = data.settings || {};
-  let h = '<h1 class="large">Ustawienia</h1>';
+// Podstrony Ustawień: ctx.ui.setPage (null = lista).
+const PAGES = {
+  baskets: ['Koszyki i limity', (ctx) => renderBasketSections(ctx, 'baskets')],
+  savings: ['Oszczędności', (ctx) => renderBasketSections(ctx, 'savings')],
+  plans: ['Płatności', renderPlanSections],
+  ai: ['Czat AI', (ctx) => startPanelHtml(ctx, true)],
+  cloud: ['Chmura', renderCloud],
+  backup: ['Kopia i eksport', renderBackup],
+  receipts: ['Paragony', renderReceipts],
+};
 
-  const kc = ctx.cash && ctx.cash.konto;
-  const kset = !!(kc && kc.set);
-  h += '<div class="sec first">Konto i karta</div><div class="card list">' +
-    '<button type="button" class="srow srowb" data-act="open-cash"><span class="nm">Konto i karta<small>saldo, dług karty, wypłata, zwroty</small></span>' +
-    '<span class="val num' + (kset && kc.balance < 0 ? ' neg' : '') + '">' + (kset ? fmtMoney(kc.balance) : 'nie ustawiono') + '</span></button></div>';
-
-  h += renderBasketSections(ctx);
-  h += renderPlanSections(ctx);
-  h += '<div class="sec">Z czatem AI</div><div class="card list">' + startPanelHtml(ctx, true) + '</div>';
-
-  h += renderCloud(ctx);
-
-  h += '<div class="sec">Kopia zapasowa</div><div class="card list">';
+function renderBackup(ctx) {
+  const { ui } = ctx;
+  const s = ctx.data.settings || {};
+  const p = ui.persisted;
+  let h = '<div class="card list">';
   h += '<div class="sbtn"><button type="button" class="btn pri block" data-act="backup-now">' + ICON.save + 'Zapisz kopię</button>' +
     '<div class="sub">Ostatnia kopia: ' + (s.lastBackupAt ? esc(fmtStamp(s.lastBackupAt)) : 'nigdy') + '. Zapisz do Plików / iCloud.</div></div>';
   h += '<div class="sbtn"><label class="btn sec2 block filebtn">Wczytaj kopię z pliku<input type="file" accept=".json,application/json" data-change="file-import"></label></div>';
@@ -155,10 +153,15 @@ export function renderSettings(ctx) {
   h += '</div>';
 
   h += '<div class="sec">Eksport</div><div class="card list"><div class="sbtn"><button type="button" class="btn sec2 block" data-act="csv">' + ICON.down + 'Eksportuj CSV</button></div></div>';
+  h += '<div class="sec">Pamięć telefonu</div><div class="card list"><div class="srow"><span class="nm">Trwałe przechowywanie<small>chroni dane przed czyszczeniem przez system</small></span><span class="val ' + (p === true ? 'good' : p === false ? 'warnc' : '') + '">' +
+    (p === true ? 'włączone' : p === false ? 'nie przyznane' : 'sprawdzam…') + '</span></div></div>';
+  return h;
+}
 
+function renderReceipts(ctx) {
   const ai = getAi();
-  const st = ui.aiStatus;
-  h += '<div class="sec">Paragony (OpenAI)</div><div class="card list">';
+  const st = ctx.ui.aiStatus;
+  let h = '<div class="card list">';
   if (!ai.key) {
     h += '<div class="srow"><span class="nm">Klucz API<small>wklej klucz sk-… z platform.openai.com</small></span>' +
       '<span class="inp"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-change="ai-key" placeholder="sk-…" aria-label="Klucz OpenAI" style="width:140px;text-align:left"></span></div>';
@@ -176,15 +179,38 @@ export function renderSettings(ctx) {
       '<button type="button" class="btn sec2 block" data-act="ai-clear" style="margin-top:8px">Usuń klucz</button></div>';
   }
   h += '<div class="sbtn"><div class="sub">Klucz zostaje tylko na tym telefonie, nie trafia do kopii ani CSV. Zdjęcie idzie do OpenAI, appka go nie zapisuje.</div></div></div>';
+  return h + renderAiCosts(ctx);
+}
 
-  h += renderAiCosts(ctx);
-
-  const p = ui.persisted;
-  h += '<div class="sec">Aplikacja</div><div class="card list">' +
-    '<div class="srow"><span class="nm">Trwałe przechowywanie<small>chroni dane przed czyszczeniem przez system</small></span><span class="val ' + (p === true ? 'good' : p === false ? 'warnc' : '') + '">' +
-    (p === true ? 'włączone' : p === false ? 'nie przyznane' : 'sprawdzam…') + '</span></div>' +
-    '<div class="srow"><span class="nm">Wersja</span><span class="val num">' + APP_VERSION + '</span></div></div>';
-  return h;
+export function renderSettings(ctx) {
+  const { data } = ctx;
+  const s = data.settings || {};
+  const page = PAGES[ctx.ui.setPage];
+  if (page) {
+    return '<button type="button" class="back" data-act="set-page" data-p="">' + ICON.back + 'Ustawienia</button>' +
+      '<h1 class="large setp">' + page[0] + '</h1>' + page[1](ctx);
+  }
+  const row = (p, name, val, cls, id) => '<button type="button" class="srow srowb nav" data-act="set-page" data-p="' + p + '"><span class="nm">' + name + '</span>' +
+    '<span class="val num ' + (cls || '') + '"' + (id ? ' id="' + id + '"' : '') + '>' + esc(val) + '</span>' + ICON.fwd + '</button>';
+  const kc = ctx.cash && ctx.cash.konto;
+  const kset = !!(kc && kc.set);
+  const live = data.baskets.filter((b) => !b.deleted);
+  const goals = live.filter((b) => b.kind === 'outside').length;
+  const cloud = getStatus();
+  const info = cloud.configured ? syncInfo(cloud) : { text: 'nie połączona', cls: '' };
+  const ai = getAi();
+  let h = '<div class="hh"><h1>Ustawienia</h1></div>';
+  h += '<div class="card list"><button type="button" class="srow srowb nav" data-act="open-cash"><span class="nm">Konto i karta</span>' +
+    '<span class="val num' + (kset && kc.balance < 0 ? ' neg' : '') + '">' + (kset ? fmtMoney(kc.balance) : 'nie ustawiono') + '</span>' + ICON.fwd + '</button>' +
+    row('baskets', 'Koszyki i limity', String(live.length - goals)) +
+    row('savings', 'Oszczędności', String(goals)) +
+    row('plans', 'Płatności', String((data.schedules || []).filter((x) => x.active).length)) + '</div>';
+  h += '<div class="sec">Pomocnicy</div><div class="card list">' +
+    row('ai', 'Czat AI', '') + row('receipts', 'Paragony', ai.key ? 'klucz zapisany' : 'brak klucza') + '</div>';
+  h += '<div class="sec">Dane</div><div class="card list">' +
+    row('cloud', 'Chmura', info.text, info.cls, 'syncStat') +
+    row('backup', 'Kopia i eksport', s.lastBackupAt ? fmtWhen(s.lastBackupAt) : 'nigdy', '') + '</div>';
+  return h + '<div class="note-s num" style="text-align:center;margin-top:24px">Koszyki ' + APP_VERSION + '</div>';
 }
 
 // '1 odczyt', '2 odczyty', '5 odczytów', '12 odczytów', '22 odczyty'
@@ -237,6 +263,14 @@ async function runAiCheck(ctx) {
 }
 
 export const actions = {
+  'set-page'(el, ctx) {
+    const v = document.getElementById('v-set');
+    const back = !el.dataset.p;
+    if (!back) ctx.ui.setTop = v.scrollTop;
+    ctx.ui.setPage = el.dataset.p || null;
+    ctx.render();
+    v.scrollTop = back ? ctx.ui.setTop || 0 : 0;
+  },
   async 'ai-check'(el, ctx) { await runAiCheck(ctx); },
   'ai-clear'(el, ctx) {
     clearAi();
